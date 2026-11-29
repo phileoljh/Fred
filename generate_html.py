@@ -6,6 +6,16 @@ import sys
 from datetime import datetime, timezone, timedelta
 from config import DB_PATH, HTML_PATH, AI_HTML_PATH, INDICATORS, COMBINED_HTML_PATH
 
+
+def _safe_json_for_script(obj):
+    """將物件序列化為可安全內嵌於 <script> 的緊湊 JSON，轉義特殊字元以防止標籤提早閉合。"""
+    return (
+        json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+        .replace('<', '\\u003c')
+        .replace('>', '\\u003e')
+        .replace('&', '\\u0026')
+    )
+
 # ==========================================
 # MODULE-LEVEL CONSTANTS (shared by all generators)
 # ==========================================
@@ -300,6 +310,7 @@ def get_data_for_ui():
             'history_baseline': history_baseline,
             'history_zero_baseline': history_zero_baseline,
             'baseline_mode': baseline_mode,
+            'baseline_val': baseline_val,
             'baseline_display_val': baseline_display,
             'chart_id': f"chart_{idx}_{item['id'].replace('-', '_')}"
         })
@@ -326,7 +337,8 @@ def generate_html(data):
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
         <!-- Include Chart.js -->
-        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+        <meta name="referrer" content="strict-origin-when-cross-origin">
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
         <style>
             :root {{
                 --bg-color: #0d1117;
@@ -693,6 +705,53 @@ def generate_html(data):
                     padding: 20px 16px;
                 }}
             }}
+            :root {{
+                color-scheme: dark;
+            }}
+
+            .grid {{
+                grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+            }}
+
+            .frequency-section-deferred {{
+                content-visibility: auto;
+                contain-intrinsic-size: auto none auto 900px;
+            }}
+
+            .nav-link:focus-visible,
+            .footer-btn:focus-visible,
+            .card:focus-visible {{
+                outline: 2px solid var(--accent);
+                outline-offset: 2px;
+            }}
+
+            @media (max-width: 1024px) and (min-width: 769px) {{
+                .nav-container {{
+                    margin: -40px -20px 30px -20px;
+                    padding: 12px 20px;
+                }}
+            }}
+
+            @media (max-width: 768px) {{
+                .nav-container {{
+                    margin: -20px -16px 24px -16px;
+                    padding: 12px 16px;
+                }}
+                .grid {{
+                    grid-template-columns: 1fr;
+                }}
+            }}
+
+            @media (prefers-reduced-motion: reduce) {{
+                html {{
+                    scroll-behavior: auto;
+                }}
+                *, *::before, *::after {{
+                    animation-duration: 0.01ms !important;
+                    animation-iteration-count: 1 !important;
+                    transition-duration: 0.01ms !important;
+                }}
+            }}
         </style>
 
     </head>
@@ -721,30 +780,36 @@ def generate_html(data):
             nav_links.append(f'<a href="#{cat_anchor}" class="nav-link">{display_name}</a>')
     
     nav_html = f"""
-    <div class="nav-container">
+    <nav class="nav-container" aria-label="指標分類導覽">
         <div class="nav-wrapper">
             {''.join(nav_links)}
         </div>
-    </div>
+    </nav>
+    <main>
     """
     
     # 將導航列插入 header 之後 (Insert nav_html after header)
     html_content += nav_html
 
+    section_idx = 0
     for cat in CATEGORIES:
         items = grouped[cat]
         if not items:
             continue
         
         cat_anchor = f"cat-{cat.replace(' ', '-').replace('&', '').lower()}"
-        html_content += f'<div class="frequency-section"><h2 id="{cat_anchor}" class="frequency-title">{CAT_ZH.get(cat, cat)}</h2>'
+        safe_cat_title = html.escape(CAT_ZH.get(cat, cat), quote=True)
+        # 僅對首屏以下之板塊啟用 content-visibility: auto，避免延遲首屏渲染
+        section_cls = "frequency-section frequency-section-deferred" if section_idx > 0 else "frequency-section"
+        html_content += f'<section class="{section_cls}"><h2 id="{cat_anchor}" class="frequency-title">{safe_cat_title}</h2>'
         html_content += '<div class="grid">'
+        section_idx += 1
         
         for item in items:
             if item['id'] == 'FEAR_GREED_INDEX':
                 link = 'https://www.cnn.com/markets/fear-and-greed'
             elif item['id'] in ['SOFR_IORB_SPREAD', 'NET_LIQUIDITY']:
-                link = '#'
+                link = None
             else:
                 link = f"https://fred.stlouisfed.org/series/{item['id']}"
             
@@ -757,8 +822,7 @@ def generate_html(data):
                 charts_config_json.append({
                     "id": item['chart_id'],
                     "data": item['history'],
-                    "baseline": item['history_baseline'],
-                    "zero_baseline": item.get('history_zero_baseline', []),
+                    "baseline_val": item.get('baseline_val'),
                     "baseline_mode": item.get('baseline_mode', 'avg'),
                     "is_negative": (item['id'] == 'SAHMREALTIME' and item['raw_val'] >= 0.5),
                     "fmt": item.get('format', '{value}'),
@@ -767,206 +831,252 @@ def generate_html(data):
             
             baseline_html = ""
             if item.get('baseline_display_val'):
+                safe_base_disp = html.escape(item["baseline_display_val"], quote=True)
                 is_zero = item['baseline_display_val'].startswith("0.00") or item['baseline_display_val'] == "0.00%"
                 baseline_label = "0 軸" if is_zero else "18月平均"
-                if item.get('history_zero_baseline'):
+                if item.get('baseline_mode') == 'dual':
                     # T10Y2Y / T10Y3M 同時顯示 0 軸與 18 月平均標籤
                     baseline_html = (
                         f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; align-items: center; gap: 6px;">'
-                        f'<span style="color:#f85149; font-weight:600;">━</span> 0 軸'
-                        f'<span style="opacity:0.4;">｜</span>'
-                        f'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>'
-                        f'18月均 {item["baseline_display_val"]}'
+                        f'<span aria-hidden="true" style="color:#f85149; font-weight:600;">━</span> 0 軸'
+                        f'<span aria-hidden="true" style="opacity:0.4;">｜</span>'
+                        f'<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>'
+                        f'18月均 {safe_base_disp}'
                         f'</div>'
                     )
                 else:
-                    baseline_html = f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>{baseline_label} {item["baseline_display_val"]}</div>'
+                    baseline_html = f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; align-items: center; gap: 4px;"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>{baseline_label} {safe_base_disp}</div>'
+
+            safe_name_zh = html.escape(str(item['name_zh']), quote=True)
+            safe_name_en = html.escape(str(item['name_en']), quote=True)
+            safe_id = html.escape(str(item['id']), quote=True)
+            safe_disp_val = html.escape(str(item['display_val']), quote=True)
+            safe_date = html.escape(str(item['date']), quote=True)
+
+            if link:
+                card_open = f'<a href="{html.escape(link, quote=True)}" target="_blank" rel="noopener noreferrer" class="card">'
+                card_close = '</a>'
+            else:
+                card_open = '<article class="card">'
+                card_close = '</article>'
 
             html_content += f"""
-            <a href="{link}" target="_blank" class="card">
+            {card_open}
                 <div class="card-header-flex">
                     <div class="card-title-container">
-                        <div class="card-title-zh">{item['name_zh']}</div>
-                        <div class="card-title-en">{item['name_en']}</div>
+                        <div class="card-title-zh">{safe_name_zh}</div>
+                        <div class="card-title-en">{safe_name_en}</div>
                     </div>
-                    <div class="badge">{item['id']}</div>
+                    <div class="badge">{safe_id}</div>
                 </div>
                 <div class="card-value-container">
-                    <div class="card-value" style="{val_color}">{item['display_val']}</div>
+                    <div class="card-value" style="{val_color}">{safe_disp_val}</div>
                     <div style="display: flex; flex-direction: column; gap: 4px;">
                         <div class="card-date">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                            {item['date']}
+                            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                            {safe_date}
                             { item.get('new_badge_html', '') }
                         </div>
                         {baseline_html}
                     </div>
                 </div>
                 <div class="chart-container">
-                    <canvas id="{item['chart_id']}"></canvas>
+                    <canvas id="{item['chart_id']}" role="img" aria-label="{safe_name_zh} 趨勢圖"></canvas>
                 </div>
-            </a>
+            {card_close}
             """
-        html_content += '</div></div>'
+        html_content += '</div></section>'
  
     html_content += f"""
+            </main>
             <!-- 底部擴充連結 (Footer Expansion Links) -->
-            <div class="footer-links">
+            <footer class="footer-links">
                 <a href="{COMBINED_HTML_PATH}" class="footer-btn">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18 9l-5 5-2-2-4 4"></path></svg>
+                    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18 9l-5 5-2-2-4 4"></path></svg>
                     切換至：綜合對比儀表板
                 </a>
                 <a href="{AI_HTML_PATH}" class="footer-btn">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="9"></line><line x1="9" y1="13" x2="15" y2="13"></line><line x1="9" y1="17" x2="13" y2="17"></line></svg>
+                    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="9"></line><line x1="9" y1="13" x2="15" y2="13"></line><line x1="9" y1="17" x2="13" y2="17"></line></svg>
                     切換至：AI 專用精簡版
                 </a>
-            </div>
+            </footer>
         </div>
     """
     
     html_content += """
         <script>
-            // Chart configuration and rendering
-            const chartConfigs = """ + json.dumps(charts_config_json) + """;
-            
-            Chart.defaults.color = '#8b949e';
-            Chart.defaults.font.family = "'Inter', sans-serif";
-            
-            chartConfigs.forEach(conf => {
-                const ctx = document.getElementById(conf.id);
-                if (!ctx) return;
+            document.addEventListener('DOMContentLoaded', function() {
+                if (typeof Chart === 'undefined') return;
+
+                // Chart configuration and rendering
+                const chartConfigs = """ + _safe_json_for_script(charts_config_json) + """;
                 
-                const data = conf.data;
-                const baselineData = conf.baseline || [];
-                const labels = data.map(d => d.x);
-                const values = data.map(d => d.y);
-                const baselineValues = baselineData.map(d => d.y);
-                
-                let baseColor = 'rgba(139, 148, 158, 0.5)';
-                let baseDash = [5, 5];
-                let baseWidth = 1.5;
-                if (conf.baseline_mode === 'zero') {
-                    baseColor = '#f85149';
-                    baseDash = [];
-                    baseWidth = 2;
-                }
-                
-                let lineColor = '#58a6ff';
-                let gradientStart = 'rgba(88, 166, 255, 0.2)';
-                let gradientEnd = 'rgba(88, 166, 255, 0)';
-                
-                if (conf.is_negative) {
-                    lineColor = '#f85149';
-                    gradientStart = 'rgba(248, 81, 73, 0.2)';
-                    gradientEnd = 'rgba(248, 81, 73, 0)';
-                }
-                
-                const gradient = ctx.getContext('2d').createLinearGradient(0, 0, 0, 120);
-                gradient.addColorStop(0, gradientStart);
-                gradient.addColorStop(1, gradientEnd);
-                
-                // 建立 datasets 陣列：先組合基準線，最後推入實際數值線
-                const datasets = [
-                    // Dataset 0：18 月均線（灰色虛線）或 SOFR 專用 0 軸（紅實線）
-                    {
-                        data: baselineValues,
-                        borderColor: baseColor,
-                        borderWidth: baseWidth,
-                        borderDash: baseDash,
-                        pointRadius: 0,
-                        pointHoverRadius: 0,
-                        fill: false,
-                        tension: 0,
-                        tooltip: { callbacks: { label: function() { return null; } } }
+                Chart.defaults.color = '#8b949e';
+                Chart.defaults.font.family = "'Inter', sans-serif";
+
+                const configById = new Map();
+                chartConfigs.forEach(conf => configById.set(conf.id, conf));
+
+                function renderIndicatorChart(conf) {
+                    const ctx = document.getElementById(conf.id);
+                    if (!ctx || ctx.dataset.rendered) return;
+                    ctx.dataset.rendered = '1';
+                    
+                    const data = conf.data;
+                    const labels = data.map(d => d.x);
+                    const values = data.map(d => d.y);
+                    // 由單一基準數值動態展開陣列，避免於 HTML 重複序列化龐大基準線資料
+                    const baselineValues = conf.baseline_val != null
+                        ? new Array(labels.length).fill(conf.baseline_val)
+                        : [];
+                    
+                    let baseColor = 'rgba(139, 148, 158, 0.5)';
+                    let baseDash = [5, 5];
+                    let baseWidth = 1.5;
+                    if (conf.baseline_mode === 'zero') {
+                        baseColor = '#f85149';
+                        baseDash = [];
+                        baseWidth = 2;
                     }
-                ];
-                
-                // Dataset 1（選用）：dual 模式才額外顯示 0 軸紅實線
-                if (conf.baseline_mode === 'dual') {
-                    const zeroValues = (conf.zero_baseline || []).map(d => d.y);
+                    
+                    let lineColor = '#58a6ff';
+                    let gradientStart = 'rgba(88, 166, 255, 0.2)';
+                    let gradientEnd = 'rgba(88, 166, 255, 0)';
+                    
+                    if (conf.is_negative) {
+                        lineColor = '#f85149';
+                        gradientStart = 'rgba(248, 81, 73, 0.2)';
+                        gradientEnd = 'rgba(248, 81, 73, 0)';
+                    }
+                    
+                    const gradient = ctx.getContext('2d').createLinearGradient(0, 0, 0, 120);
+                    gradient.addColorStop(0, gradientStart);
+                    gradient.addColorStop(1, gradientEnd);
+                    
+                    // 建立 datasets 陣列：先組合基準線，最後推入實際數值線
+                    const datasets = [
+                        // Dataset 0：18 月均線（灰色虛線）或 SOFR 專用 0 軸（紅實線）
+                        {
+                            data: baselineValues,
+                            borderColor: baseColor,
+                            borderWidth: baseWidth,
+                            borderDash: baseDash,
+                            pointRadius: 0,
+                            pointHoverRadius: 0,
+                            fill: false,
+                            tension: 0,
+                            tooltip: { callbacks: { label: function() { return null; } } }
+                        }
+                    ];
+                    
+                    // Dataset 1（選用）：dual 模式才額外顯示 0 軸紅實線
+                    if (conf.baseline_mode === 'dual') {
+                        const zeroValues = new Array(labels.length).fill(0);
+                        datasets.push({
+                            data: zeroValues,
+                            borderColor: 'rgba(248, 81, 73, 0.7)',
+                            borderWidth: 1.5,
+                            borderDash: [],
+                            pointRadius: 0,
+                            pointHoverRadius: 0,
+                            fill: false,
+                            tension: 0,
+                            tooltip: { callbacks: { label: function() { return null; } } }
+                        });
+                    }
+                    
+                    // 最後一個 dataset：實際指標數值（藍色面積線）
                     datasets.push({
-                        data: zeroValues,
-                        borderColor: 'rgba(248, 81, 73, 0.7)',
-                        borderWidth: 1.5,
-                        borderDash: [],
+                        data: values,
+                        borderColor: lineColor,
+                        backgroundColor: gradient,
+                        borderWidth: 2,
                         pointRadius: 0,
-                        pointHoverRadius: 0,
-                        fill: false,
-                        tension: 0,
-                        tooltip: { callbacks: { label: function() { return null; } } }
+                        pointHoverRadius: 4,
+                        fill: true,
+                        tension: 0.4
                     });
-                }
-                
-                // 最後一個 dataset：實際指標數值（藍色面積線）
-                datasets.push({
-                    data: values,
-                    borderColor: lineColor,
-                    backgroundColor: gradient,
-                    borderWidth: 2,
-                    pointRadius: 0,
-                    pointHoverRadius: 4,
-                    fill: true,
-                    tension: 0.4
-                });
-                
-                new Chart(ctx, {
-                    type: 'line',
-                    data: {
-                        labels: labels,
-                        datasets: datasets
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        layout: {
-                            padding: {
-                                left: 4,
-                                right: 10,
-                                top: 4,
-                                bottom: 2
-                            }
+                    
+                    new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: labels,
+                            datasets: datasets
                         },
-                        plugins: {
-                            legend: { display: false },
-                            tooltip: {
-                                intersect: false,
-                                mode: 'index',
-                                backgroundColor: 'rgba(22, 27, 34, 0.9)',
-                                titleColor: '#fff',
-                                bodyColor: '#c9d1d9',
-                                borderColor: '#30363d',
-                                borderWidth: 1,
-                                padding: 10,
-                                displayColors: false,
-                                callbacks: {
-                                    label: function(context) {
-                                        // 僅最後一個 dataset（實際數值線）顯示 tooltip，跳過所有基準線
-                                        const lastIdx = context.chart.data.datasets.length - 1;
-                                        if (context.datasetIndex !== lastIdx) return null;
-                                        const fmt = conf.fmt || '{value}';
-                                        const dec = conf.decimals != null ? conf.decimals : 2;
-                                        const num = parseFloat(context.parsed.y).toFixed(dec);
-                                        return fmt.replace('{value}', num);
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            layout: {
+                                padding: {
+                                    left: 4,
+                                    right: 10,
+                                    top: 4,
+                                    bottom: 2
+                                }
+                            },
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: {
+                                    intersect: false,
+                                    mode: 'index',
+                                    backgroundColor: 'rgba(22, 27, 34, 0.9)',
+                                    titleColor: '#fff',
+                                    bodyColor: '#c9d1d9',
+                                    borderColor: '#30363d',
+                                    borderWidth: 1,
+                                    padding: 10,
+                                    displayColors: false,
+                                    callbacks: {
+                                        label: function(context) {
+                                            // 僅最後一個 dataset（實際數值線）顯示 tooltip，跳過所有基準線
+                                            const lastIdx = context.chart.data.datasets.length - 1;
+                                            if (context.datasetIndex !== lastIdx) return null;
+                                            const fmt = conf.fmt || '{value}';
+                                            const dec = conf.decimals != null ? conf.decimals : 2;
+                                            const num = parseFloat(context.parsed.y).toFixed(dec);
+                                            return fmt.replace('{value}', num);
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        scales: {
-                            x: {
-                                display: false
                             },
-                            y: {
-                                display: false,
-                                grace: '10%' 
+                            scales: {
+                                x: {
+                                    display: false
+                                },
+                                y: {
+                                    display: false,
+                                    grace: '10%' 
+                                }
+                            },
+                            interaction: {
+                                mode: 'nearest',
+                                axis: 'x',
+                                intersect: false
                             }
-                        },
-                        interaction: {
-                            mode: 'nearest',
-                            axis: 'x',
-                            intersect: false
                         }
-                    }
-                });
+                    });
+                }
+
+                // 僅在圖表進入視口附近（200px 緩衝）時才建立 Chart.js 實例，減少首屏主執行緒阻塞
+                if ('IntersectionObserver' in window) {
+                    const observer = new IntersectionObserver(entries => {
+                        entries.forEach(entry => {
+                            if (!entry.isIntersecting) return;
+                            const conf = configById.get(entry.target.id);
+                            if (conf) {
+                                renderIndicatorChart(conf);
+                                observer.unobserve(entry.target);
+                            }
+                        });
+                    }, { rootMargin: '200px 0px' });
+
+                    chartConfigs.forEach(conf => {
+                        const el = document.getElementById(conf.id);
+                        if (el) observer.observe(el);
+                    });
+                } else {
+                    chartConfigs.forEach(renderIndicatorChart);
+                }
             });
         </script>
     </body>
@@ -1006,12 +1116,14 @@ def generate_ai_html(data):
     }
 
     html_content = f"""<!DOCTYPE html>
-<html>
+<html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FRED 總體經濟數據 - AI Parsing Version</title>
 </head>
 <body>
+    <main>
     <h1>FRED Macroeconomic Data (For AI Analysis)</h1>
     <p>Generated at: {now_utc.strftime('%Y-%m-%d %H:%M:%S')} (UTC) / {now_tw.strftime('%Y-%m-%d %H:%M:%S')} (GMT+8)</p>
     <p>Latest Data Date: {html.escape(latest_data_date, quote=True)}</p>
@@ -1061,6 +1173,7 @@ def generate_ai_html(data):
     html_content += """
   </tbody>
 </table>
+</main>
 </body>
 </html>
 """
