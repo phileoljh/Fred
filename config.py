@@ -74,6 +74,9 @@ INDICATORS = [
     {"id": "INDPRO", "name": "工業生產指數 (Industrial Production)", "freq": "Monthly", "category": "Production & Manufacturing", "units": "pc1", "format": "{value}% YoY", "points": 12, "true_freq": "monthly"},
     {"id": "BUSINV", "name": "商業庫存 (Business Inventories)", "freq": "Monthly", "category": "Production & Manufacturing", "units": "pc1", "format": "{value}% YoY", "points": 12, "true_freq": "monthly"},
     {"id": "ISRATIO", "name": "存銷比 (Inventory to Sales Ratio)", "freq": "Monthly", "category": "Production & Manufacturing", "units": "lin", "format": "{value}", "points": 12, "true_freq": "monthly"},
+    # CUSR0000SASL2RS：超級核心 CPI（剔除住房租金之服務業 CPI，經季調 SA），採月增率 MoM%（pch）。
+    # 置於月頻 Monetary & Inflation 首位，讓卡片於畫面上緊接日頻 T10YIE 之後，便於對照市場通膨預期與服務業實質通膨。
+    {"id": "CUSR0000SASL2RS", "name": "超級核心 CPI (Supercore CPI)", "freq": "Monthly", "category": "Monetary & Inflation", "units": "pch", "format": "{value}% MoM", "points": 12, "true_freq": "monthly", "decimals": 2},
     {"id": "REAINTRATREARAT1MO", "name": "1個月期實質利率 (1-Month Real Interest Rate)", "freq": "Monthly", "category": "Monetary & Inflation", "units": "lin", "format": "{value}%", "points": 12, "true_freq": "monthly"},
     # PALLFNFINDEXM：IMF 主要大宗商品價格指數月頻版本，顯示原始指數絕對水準（2016=100 基期）。
     # 月報頻率，設定回溯顯示 18 筆（18 個月）以利對比圖 X 軸對齊，作為通膨上游傳導壓力的觀察參考指標，不計入評分模型。
@@ -198,6 +201,7 @@ MACRO_SCORE_MODEL = {
             "PCEPILFE": {"polarity": "negative", "sub_weight": 0.5},      # 核心PCE (Fed最青睞)
             "CPIAUCSL": {"polarity": "negative", "sub_weight": 0.3},      # CPI (市場情緒最快)
             "PPIFES": {"polarity": "negative", "sub_weight": 0.2},        # 核心PPI (保留核心剔除雜訊)
+            "CUSR0000SASL2RS": {"polarity": "negative", "sub_weight": 0.0}, # 超級核心 CPI MoM% (剔除房租滯後雜訊, 留查不計分)
             "PPIACO": {"polarity": "negative", "sub_weight": 0.0},        # PPI (留查不計分)
             "REAINTRATREARAT1MO": {"polarity": "negative", "sub_weight": 0.0},      # 1個月期實質利率 (屬落後結果結果, 留查不計分)
             "RTWEXBGS": {"polarity": "negative", "sub_weight": 0.0},      # 廣義美元指數 (留查不計分)
@@ -316,6 +320,7 @@ FAST_MACRO_SCORE_MODEL = {
 # UMCSENT: 密大消費者信心，先行反映消費者未來的消費意願與通膨預期。
 # NEWORDER / INDPRO / BUSINV: 涵蓋生產流水線：下單(NEWORDER) -> 製造(INDPRO) -> 堆貨庫存(BUSINV)。
 # ISRATIO: 存銷比 (Inventory to Sales Ratio)，衡量企業庫存與銷售的關係，通常為反向指標。
+# CUSR0000SASL2RS: 超級核心 CPI (Services less rent of shelter, SA)，剔除住房租金一年一簽的滯後雜訊，以月增率 (MoM%) 精準追蹤服務業核心通膨壓力。
 # REAINTRATREARAT1MO: 1個月期實質利率 (實質國庫券利率)。由克里夫蘭聯邦準備銀行估算，反映扣除預期通膨後的極短期真實無風險借貸成本。正值上升代表實質緊縮，負值代表實質寬鬆。
 # PALLFNFINDEXM: IMF 全球大宗商品價格指數 YoY%（月報）。採年增率與「1個月期實質利率」單位統一（皆為 %），便於對比觀察。商品價格上漲通常領先消費端通膨 2~4 個月，實質利率上升則反向壓制商品需求。
 # CPIAUCSL / PCEPILFE / PPIACO / PPIFES: 觀察美國消費者物價及聯準會最看重的核心PCE(月增率MoM)，與生產端出廠物價的變化。
