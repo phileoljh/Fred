@@ -488,7 +488,9 @@ def get_fast_composite_index(as_of_date=None, cache=None):
 
 def get_history_indices(days=540):
     """
-    生成過去 18 個月的歷史得分序列。
+    生成過去 18 個月的歷史趨勢序列，拆分為兩組圖表資料集：
+    1. market_datasets：市場情緒與信用風險（S&P 500、貪婪指數、VIX 指標、CCC 級高收益債有效殖利率 BAMLH0A3HYCEY、見頂背離合成指標）
+    2. macro_datasets：自建經濟情緒模型（Macro Index 宏觀、Fast Index 快速、S&P 500）
     """
     cache = get_all_obs_cache()
     end_date = datetime.now()
@@ -500,6 +502,11 @@ def get_history_indices(days=540):
     sp500_values = []
     vix_values = []
     fear_greed_values = []
+    # 貪婪指數 5 日交易日移動平均（僅供見頂背離指標平滑去噪使用，不影響原始貪婪指數曲線）
+    FEAR_GREED_MA_DAYS = 5
+    fear_greed_ma_values = []
+    # 美國 CCC 級及以下高收益債有效殖利率 (ICE BofA CCC & Lower US High Yield Effective Yield, 單位: %)
+    ccc_yield_values = []
     
     curr = start_date
     while curr <= end_date:
@@ -515,26 +522,58 @@ def get_history_indices(days=540):
         
         # 獲取 SP500 原始數值 (絕對價)
         sp_data = get_as_of_data(cache, 'SP500', d_str, limit=1)
-        sp500_values.append(sp_data[0][1] if sp_data else None)
+        sp500_values.append(float(sp_data[0][1]) if sp_data else None)
         
         # 獲取 VIX 原始數值
         vix_data = get_as_of_data(cache, 'VIXCLS', d_str, limit=1)
-        vix_values.append(vix_data[0][1] if vix_data else None)
+        vix_values.append(float(vix_data[0][1]) if vix_data else None)
         
-        # 獲取 貪婪指數 (Fear & Greed Index) 原始數值
-        fg_data = get_as_of_data(cache, 'FEAR_GREED_INDEX', d_str, limit=1)
-        fear_greed_values.append(fg_data[0][1] if fg_data else None)
+        # 獲取 貪婪指數 (Fear & Greed Index) 原始數值與 5 個交易日 MA
+        fg_rows = get_as_of_data(cache, 'FEAR_GREED_INDEX', d_str, limit=FEAR_GREED_MA_DAYS)
+        if fg_rows:
+            fear_greed_values.append(float(fg_rows[0][1]))
+            fear_greed_ma_values.append(sum(float(r[1]) for r in fg_rows) / len(fg_rows))
+        else:
+            fear_greed_values.append(None)
+            fear_greed_ma_values.append(None)
+        
+        # 獲取 CCC 級及以下高收益債有效殖利率 (CCC High Yield Effective Yield) 原始數值 (%)
+        ccc_data = get_as_of_data(cache, 'BAMLH0A3HYCEY', d_str, limit=1)
+        ccc_yield_values.append(float(ccc_data[0][1]) if ccc_data else None)
         
         curr += timedelta(days=1)
+
+    # 計算見頂背離合成指標（貪婪指數 MA5 + CCC 信用風險平滑加速公式）：
+    # diff = BAMLH0A3HYCEY - 18 個月平均
+    # - diff <= 1.0%（低於均值或 +1% 內正常波動緩衝帶）：線性 10 * diff，於 +1% 處精準切齊 +10 分
+    # - diff > 1.0%（突破 +1% 警戒線後平滑加速）：10 * diff + 1.5 * (diff - 1)^2
+    valid_ccc_yields = [v for v in ccc_yield_values if v is not None]
+    ccc_yield_avg = (sum(valid_ccc_yields) / len(valid_ccc_yields)) if valid_ccc_yields else None
+    top_divergence_values = []
+    for fg_ma_val, ccc_val in zip(fear_greed_ma_values, ccc_yield_values):
+        if fg_ma_val is not None and ccc_val is not None and ccc_yield_avg is not None:
+            diff = ccc_val - ccc_yield_avg
+            if diff <= 1.0:
+                ccc_penalty = diff * 10.0
+            else:
+                ccc_penalty = diff * 10.0 + 1.5 * ((diff - 1.0) ** 2)
+            top_divergence_values.append(round(fg_ma_val + ccc_penalty, 2))
+        else:
+            top_divergence_values.append(None)
         
     return {
         'labels': dates,
-        'datasets': [
-            {'label': 'Macro Index (宏觀)', 'data': macro_scores, 'borderColor': '#58a6ff', 'yAxisID': 'y', 'hidden': True},
-            {'label': 'Fast Index (快速)', 'data': fast_scores, 'borderColor': '#3fb950', 'yAxisID': 'y', 'hidden': True},
-            {'label': 'VIX 指標 (右軸2)', 'data': vix_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'hidden': True},
-            {'label': '貪婪指數 (右軸2)', 'data': fear_greed_values, 'borderColor': '#f778ba', 'yAxisID': 'y3'},
-            {'label': 'S&P 500 (右軸1)', 'data': sp500_values, 'borderColor': '#d29922', 'yAxisID': 'y2'}
+        'market_datasets': [
+            {'label': 'S&P 500 (左軸)', 'data': sp500_values, 'borderColor': '#d29922', 'yAxisID': 'y'},
+            {'label': '貪婪指數 (右軸1)', 'data': fear_greed_values, 'borderColor': '#f778ba', 'yAxisID': 'y2', 'hidden': True},
+            {'label': 'CCC級高收益債有效殖利率 (右軸2)', 'data': ccc_yield_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'unit': '%', 'hidden': True},
+            {'label': f'見頂背離指標：貪婪MA{FEAR_GREED_MA_DAYS}+CCC信用風險 (右軸1)', 'data': top_divergence_values, 'borderColor': '#39c5cf', 'yAxisID': 'y2', 'alertThreshold': 75}
+        ],
+        'macro_datasets': [
+            {'label': 'Macro Index (宏觀)', 'data': macro_scores, 'borderColor': '#58a6ff', 'yAxisID': 'y'},
+            {'label': 'Fast Index (快速)', 'data': fast_scores, 'borderColor': '#3fb950', 'yAxisID': 'y'},
+            {'label': 'S&P 500 (右軸1)', 'data': sp500_values, 'borderColor': '#d29922', 'yAxisID': 'y2'},
+            {'label': 'VIX 指標 (右軸2)', 'data': vix_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'hidden': True}
         ]
     }
 
@@ -832,12 +871,21 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
     if history_data:
         html_template += f"""
             <div class="composite-card">
-                <h2 class="card-title">經濟情緒歷史趨勢 (Economic Sentiment History)</h2>
+                <h2 class="card-title">市場情緒與信用風險歷史趨勢 (Market Sentiment &amp; Credit Risk History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
-                    過去 18 個月 Macro、Fast 指標與 VIX 的動態變化
+                    過去 18 個月 S&amp;P 500、貪婪指數與 CCC 級高收益債有效殖利率的動態變化（含見頂背離合成線）
                 </div>
                 <div class="chart-container history-chart-container" style="height: 400px;">
-                    <canvas id="history_chart" role="img" aria-label="經濟情緒歷史趨勢圖"></canvas>
+                    <canvas id="market_sentiment_chart" role="img" aria-label="市場情緒與信用風險歷史趨勢圖"></canvas>
+                </div>
+            </div>
+            <div class="composite-card">
+                <h2 class="card-title">經濟情緒歷史趨勢 (Economic Sentiment History)</h2>
+                <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
+                    過去 18 個月 Macro Index (宏觀)、Fast Index (快速)、S&amp;P 500 與 VIX 的動態變化
+                </div>
+                <div class="chart-container history-chart-container" style="height: 400px;">
+                    <canvas id="macro_sentiment_chart" role="img" aria-label="經濟情緒歷史趨勢圖"></canvas>
                 </div>
             </div>
         """
@@ -867,23 +915,123 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             document.addEventListener('DOMContentLoaded', function() {
                 if (typeof Chart === 'undefined') return;
 
-                // 1. 渲染歷史趨勢圖
+                // 1. 渲染兩張歷史趨勢圖（市場情緒與信用風險 / 宏觀與快速經濟情緒）
                 (function() {
                     const historyData = """ + _safe_json_for_script(history_data, allow_nan=False) + """;
-                    const ctx = document.getElementById('history_chart');
-                    if (historyData && ctx) {
-                        new Chart(ctx, {
+                    if (!historyData) return;
+
+                    const formatDatasets = (datasets) => (datasets || []).map(ds => {
+                        const newDs = Object.assign({}, ds);
+                        newDs.borderWidth = 2;
+                        newDs.pointRadius = 0;
+                        newDs.pointHoverRadius = 5;
+                        newDs.tension = 0.2;
+                        // 若設定警戒門檻（如見頂背離指標 > 75），該區段自動改為亮紅色並加粗至 4px
+                        if (typeof newDs.alertThreshold === 'number') {
+                            const threshold = newDs.alertThreshold;
+                            newDs.segment = {
+                                borderColor: ctx => (ctx.p0.parsed.y > threshold || ctx.p1.parsed.y > threshold) ? '#ff3b30' : newDs.borderColor,
+                                borderWidth: ctx => (ctx.p0.parsed.y > threshold || ctx.p1.parsed.y > threshold) ? 4 : 2
+                            };
+                        }
+                        return newDs;
+                    });
+
+                    // 圖表 1：市場情緒與信用風險（S&P 500 + VIX + 貪婪指數 + CCC 級有效殖利率 + 見頂背離）
+                    const y2ThresholdLines = {
+                        id: 'y2ThresholdLines',
+                        afterDatasetsDraw: function(chart) {
+                            const y2 = chart.scales && chart.scales.y2;
+                            const area = chart.chartArea;
+                            if (!y2 || !area) return;
+                            const ctx = chart.ctx;
+                            ctx.save();
+                            ctx.strokeStyle = 'rgba(248, 81, 73, 0.75)';
+                            ctx.fillStyle = 'rgba(248, 81, 73, 0.9)';
+                            ctx.lineWidth = 1.5;
+                            ctx.setLineDash([6, 4]);
+                            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+                            ctx.textAlign = 'right';
+                            ctx.textBaseline = 'bottom';
+                            [75, 25].forEach(val => {
+                                const yPos = y2.getPixelForValue(val);
+                                if (yPos >= area.top && yPos <= area.bottom) {
+                                    ctx.beginPath();
+                                    ctx.moveTo(area.left, yPos);
+                                    ctx.lineTo(area.right, yPos);
+                                    ctx.stroke();
+                                    ctx.fillText(String(val), area.right - 4, yPos - 3);
+                                }
+                            });
+                            ctx.restore();
+                        }
+                    };
+
+                    const marketCtx = document.getElementById('market_sentiment_chart');
+                    if (marketCtx && Array.isArray(historyData.market_datasets)) {
+                        new Chart(marketCtx, {
+                            type: 'line',
+                            plugins: [y2ThresholdLines],
+                            data: {
+                                labels: historyData.labels,
+                                datasets: formatDatasets(historyData.market_datasets)
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                interaction: { mode: 'index', intersect: false },
+                                plugins: {
+                                    legend: { labels: { color: '#c9d1d9' } },
+                                    tooltip: {
+                                        backgroundColor: 'rgba(22, 27, 34, 0.9)',
+                                        bodyColor: '#c9d1d9',
+                                        callbacks: {
+                                            label: function(context) {
+                                                const ds = historyData.market_datasets[context.datasetIndex];
+                                                const val = context.parsed.y;
+                                                if (val === null || Number.isNaN(val)) return ds.label + ': N/A';
+                                                const unit = ds.unit || '';
+                                                return ds.label + ': ' + val.toFixed(2) + unit;
+                                            }
+                                        }
+                                    }
+                                },
+                                scales: {
+                                    x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
+                                    y: {
+                                        type: 'linear', position: 'left',
+                                        title: { display: true, text: 'S&P 500 Index', color: '#d29922' },
+                                        ticks: { color: '#d29922' },
+                                        grid: { color: '#30363d' }
+                                    },
+                                    y2: {
+                                        type: 'linear', position: 'right',
+                                        display: true,
+                                        title: { display: true, text: '貪婪指數 / 見頂背離', color: '#f778ba' },
+                                        ticks: { color: '#f778ba' },
+                                        grid: { display: false },
+                                        suggestedMin: 0, suggestedMax: 100
+                                    },
+                                    y3: {
+                                        type: 'linear', position: 'right',
+                                        title: { display: true, text: 'CCC級有效殖利率 (%)', color: '#a371f7' },
+                                        ticks: { color: '#a371f7' },
+                                        grid: { display: false },
+                                        suggestedMin: 6, suggestedMax: 20
+                                    }
+                                }
+                            }
+                        });
+                    }
+
+                    // 圖表 2：經濟情緒歷史趨勢（Macro Index + Fast Index + S&P 500 + VIX）
+                    const macroCtx = document.getElementById('macro_sentiment_chart');
+                    if (macroCtx && Array.isArray(historyData.macro_datasets)) {
+                        new Chart(macroCtx, {
                             type: 'line',
                             data: {
                                 labels: historyData.labels,
-                                datasets: historyData.datasets.map(ds => {
-                                    const newDs = Object.assign({}, ds);
-                                    newDs.borderWidth = 2;
-                                    newDs.pointRadius = 0;
-                                    newDs.pointHoverRadius = 5;
-                                    newDs.tension = 0.2;
-                                    return newDs;
-                                })
+                                datasets: formatDatasets(historyData.macro_datasets)
                             },
                             options: {
                                 responsive: true,
@@ -898,10 +1046,10 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                                 },
                                 scales: {
                                     x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
-                                    y: { 
+                                    y: {
                                         type: 'linear', position: 'left',
                                         title: { display: true, text: '情緒指標分數', color: '#8b949e' },
-                                        ticks: { color: '#8b949e' }, 
+                                        ticks: { color: '#8b949e' },
                                         grid: { color: '#30363d' },
                                         min: -10, max: 10
                                     },
@@ -913,7 +1061,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                                     },
                                     y3: {
                                         type: 'linear', position: 'right',
-                                        title: { display: true, text: 'VIX / 貪婪指數', color: '#a371f7' },
+                                        title: { display: true, text: 'VIX 指標', color: '#a371f7' },
                                         ticks: { color: '#a371f7' },
                                         grid: { display: false }
                                     }
