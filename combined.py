@@ -507,6 +507,9 @@ def get_history_indices(days=540):
     fear_greed_ma_values = []
     # 美國 CCC 級及以下高收益債有效殖利率 (ICE BofA CCC & Lower US High Yield Effective Yield, 單位: %)
     ccc_yield_values = []
+    # BBB 與 HY 企業債信用利差 OAS (單位: %)，高於 18M 平均時單向往上疊加風險
+    bbb_oas_values = []
+    hy_oas_values = []
     
     curr = start_date
     while curr <= end_date:
@@ -540,24 +543,49 @@ def get_history_indices(days=540):
         # 獲取 CCC 級及以下高收益債有效殖利率 (CCC High Yield Effective Yield) 原始數值 (%)
         ccc_data = get_as_of_data(cache, 'BAMLH0A3HYCEY', d_str, limit=1)
         ccc_yield_values.append(float(ccc_data[0][1]) if ccc_data else None)
+
+        # 獲取 BBB 與 HY 企業債選擇權調整利差 (OAS, 單位: %)，僅於高於 18M 平均時單向往上疊加風險
+        bbb_oas_data = get_as_of_data(cache, 'BAMLC0A4CBBB', d_str, limit=1)
+        bbb_oas_values.append(float(bbb_oas_data[0][1]) if bbb_oas_data else None)
+
+        hy_oas_data = get_as_of_data(cache, 'BAMLH0A0HYM2', d_str, limit=1)
+        hy_oas_values.append(float(hy_oas_data[0][1]) if hy_oas_data else None)
         
         curr += timedelta(days=1)
 
-    # 計算見頂背離合成指標（貪婪指數 MA5 + CCC 信用風險平滑加速公式）：
-    # diff = BAMLH0A3HYCEY - 18 個月平均
-    # - diff <= 1.0%（低於均值或 +1% 內正常波動緩衝帶）：線性 10 * diff，於 +1% 處精準切齊 +10 分
-    # - diff > 1.0%（突破 +1% 警戒線後平滑加速）：10 * diff + 1.5 * (diff - 1)^2
-    valid_ccc_yields = [v for v in ccc_yield_values if v is not None]
-    ccc_yield_avg = (sum(valid_ccc_yields) / len(valid_ccc_yields)) if valid_ccc_yields else None
+    # 計算見頂背離合成指標（貪婪指數 MA5 + CCC 有效殖利率與 HY/BBB 利差單向正偏離平滑加速公式）：
+    # 1. 當 CCC 有效殖利率 <= 18M 平均時：D = BAMLH0A3HYCEY - 18M平均（與原版完全一致，保留低檔表現）。
+    # 2. 當 CCC 有效殖利率 >  18M 平均時（進入高點風險區）：
+    #    D = (BAMLH0A3HYCEY - 18M平均) + max(0, HY_OAS - 18M平均) + max(0, BBB_OAS - 18M平均)
+    # 3. 平滑加速懲罰（不設上限）：
+    #    - D <= 1.0%（正常波動緩衝帶）：線性 10 * D，於 +1.0% 處精準切齊 +10 分
+    #    - D > 1.0%（突破 +1.0% 警戒線後平滑加速）：10 * D + 1.5 * (D - 1.0)^2
+    def _calc_mean(series):
+        valid = [v for v in series if v is not None]
+        return (sum(valid) / len(valid)) if valid else None
+
+    ccc_yield_avg = _calc_mean(ccc_yield_values)
+    hy_oas_avg = _calc_mean(hy_oas_values)
+    bbb_oas_avg = _calc_mean(bbb_oas_values)
+
     top_divergence_values = []
-    for fg_ma_val, ccc_val in zip(fear_greed_ma_values, ccc_yield_values):
+    for fg_ma_val, ccc_val, hy_val, bbb_val in zip(
+        fear_greed_ma_values, ccc_yield_values, hy_oas_values, bbb_oas_values
+    ):
         if fg_ma_val is not None and ccc_val is not None and ccc_yield_avg is not None:
             diff = ccc_val - ccc_yield_avg
+            # 僅於 CCC 有效殖利率突破 18M 平均（高點風險區）時，才單向疊加 HY / BBB 正偏離
+            if ccc_val > ccc_yield_avg:
+                if hy_val is not None and hy_oas_avg is not None:
+                    diff += max(0.0, hy_val - hy_oas_avg)
+                if bbb_val is not None and bbb_oas_avg is not None:
+                    diff += max(0.0, bbb_val - bbb_oas_avg)
+
             if diff <= 1.0:
-                ccc_penalty = diff * 10.0
+                credit_penalty = diff * 10.0
             else:
-                ccc_penalty = diff * 10.0 + 1.5 * ((diff - 1.0) ** 2)
-            top_divergence_values.append(round(fg_ma_val + ccc_penalty, 2))
+                credit_penalty = diff * 10.0 + 1.5 * ((diff - 1.0) ** 2)
+            top_divergence_values.append(round(fg_ma_val + credit_penalty, 2))
         else:
             top_divergence_values.append(None)
         
@@ -567,7 +595,7 @@ def get_history_indices(days=540):
             {'label': 'S&P 500 (左軸)', 'data': sp500_values, 'borderColor': '#d29922', 'yAxisID': 'y'},
             {'label': '貪婪指數 (右軸1)', 'data': fear_greed_values, 'borderColor': '#f778ba', 'yAxisID': 'y2', 'hidden': True},
             {'label': 'CCC級高收益債有效殖利率 (右軸2)', 'data': ccc_yield_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'unit': '%', 'hidden': True},
-            {'label': f'見頂背離指標：貪婪MA{FEAR_GREED_MA_DAYS}+CCC信用風險 (右軸1)', 'data': top_divergence_values, 'borderColor': '#39c5cf', 'yAxisID': 'y2', 'alertThreshold': 75, 'lowThreshold': 25}
+            {'label': f'見頂背離指標：貪婪MA{FEAR_GREED_MA_DAYS}+CCC殖利率與HY/BBB利差 (右軸1)', 'data': top_divergence_values, 'borderColor': '#39c5cf', 'yAxisID': 'y2', 'alertThreshold': 75}
         ],
         'macro_datasets': [
             {'label': 'Macro Index (宏觀)', 'data': macro_scores, 'borderColor': '#58a6ff', 'yAxisID': 'y'},
@@ -873,7 +901,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             <div class="composite-card">
                 <h2 class="card-title">市場情緒與信用風險歷史趨勢 (Market Sentiment &amp; Credit Risk History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
-                    過去 18 個月 S&amp;P 500、貪婪指數與 CCC 級高收益債有效殖利率的動態變化（含見頂背離合成線）
+                    過去 18 個月 S&amp;P 500、貪婪指數與 CCC 級高收益債有效殖利率的動態變化（見頂背離合成線採 CCC 有效殖利率＋HY / BBB 利差正偏離）
                 </div>
                 <div class="chart-container history-chart-container" style="height: 400px;">
                     <canvas id="market_sentiment_chart" role="img" aria-label="市場情緒與信用風險歷史趨勢圖"></canvas>
