@@ -567,7 +567,7 @@ def get_history_indices(days=540):
             {'label': 'S&P 500 (左軸)', 'data': sp500_values, 'borderColor': '#d29922', 'yAxisID': 'y'},
             {'label': '貪婪指數 (右軸1)', 'data': fear_greed_values, 'borderColor': '#f778ba', 'yAxisID': 'y2', 'hidden': True},
             {'label': 'CCC級高收益債有效殖利率 (右軸2)', 'data': ccc_yield_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'unit': '%', 'hidden': True},
-            {'label': f'見頂背離指標：貪婪MA{FEAR_GREED_MA_DAYS}+CCC信用風險 (右軸1)', 'data': top_divergence_values, 'borderColor': '#39c5cf', 'yAxisID': 'y2', 'alertThreshold': 75}
+            {'label': f'見頂背離指標：貪婪MA{FEAR_GREED_MA_DAYS}+CCC信用風險 (右軸1)', 'data': top_divergence_values, 'borderColor': '#39c5cf', 'yAxisID': 'y2', 'alertThreshold': 75, 'lowThreshold': 25}
         ],
         'macro_datasets': [
             {'label': 'Macro Index (宏觀)', 'data': macro_scores, 'borderColor': '#58a6ff', 'yAxisID': 'y'},
@@ -926,18 +926,31 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                         newDs.pointRadius = 0;
                         newDs.pointHoverRadius = 5;
                         newDs.tension = 0.2;
-                        // 若設定警戒門檻（如見頂背離指標 > 75），該區段自動改為亮紅色並加粗至 4px
-                        if (typeof newDs.alertThreshold === 'number') {
-                            const threshold = newDs.alertThreshold;
+                        // 若設定高低門檻（> 75 亮紅加粗警示、< 25 亮綠加粗低檔機會），動態切換區段樣式
+                        if (typeof newDs.alertThreshold === 'number' || typeof newDs.lowThreshold === 'number') {
+                            const highTh = newDs.alertThreshold;
+                            const lowTh = newDs.lowThreshold;
                             newDs.segment = {
-                                borderColor: ctx => (ctx.p0.parsed.y > threshold || ctx.p1.parsed.y > threshold) ? '#ff3b30' : newDs.borderColor,
-                                borderWidth: ctx => (ctx.p0.parsed.y > threshold || ctx.p1.parsed.y > threshold) ? 4 : 2
+                                borderColor: ctx => {
+                                    const y0 = ctx.p0.parsed.y;
+                                    const y1 = ctx.p1.parsed.y;
+                                    if (typeof highTh === 'number' && (y0 > highTh || y1 > highTh)) return '#ff3b30';
+                                    if (typeof lowTh === 'number' && (y0 < lowTh || y1 < lowTh)) return '#3fb950';
+                                    return newDs.borderColor;
+                                },
+                                borderWidth: ctx => {
+                                    const y0 = ctx.p0.parsed.y;
+                                    const y1 = ctx.p1.parsed.y;
+                                    if (typeof highTh === 'number' && (y0 > highTh || y1 > highTh)) return 4;
+                                    if (typeof lowTh === 'number' && (y0 < lowTh || y1 < lowTh)) return 4;
+                                    return 2;
+                                }
                             };
                         }
                         return newDs;
                     });
 
-                    // 圖表 1：市場情緒與信用風險（S&P 500 + VIX + 貪婪指數 + CCC 級有效殖利率 + 見頂背離）
+                    // 圖表 1：市場情緒與信用風險（S&P 500 + 貪婪指數 + CCC 級有效殖利率 + 見頂背離）
                     const y2ThresholdLines = {
                         id: 'y2ThresholdLines',
                         afterDatasetsDraw: function(chart) {
@@ -946,21 +959,25 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                             if (!y2 || !area) return;
                             const ctx = chart.ctx;
                             ctx.save();
-                            ctx.strokeStyle = 'rgba(248, 81, 73, 0.75)';
-                            ctx.fillStyle = 'rgba(248, 81, 73, 0.9)';
                             ctx.lineWidth = 1.5;
                             ctx.setLineDash([6, 4]);
                             ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
                             ctx.textAlign = 'right';
                             ctx.textBaseline = 'bottom';
-                            [75, 25].forEach(val => {
-                                const yPos = y2.getPixelForValue(val);
+                            const lines = [
+                                { val: 75, stroke: 'rgba(248, 81, 73, 0.75)', fill: 'rgba(248, 81, 73, 0.9)' },
+                                { val: 25, stroke: 'rgba(63, 185, 80, 0.75)', fill: 'rgba(63, 185, 80, 0.9)' }
+                            ];
+                            lines.forEach(line => {
+                                const yPos = y2.getPixelForValue(line.val);
                                 if (yPos >= area.top && yPos <= area.bottom) {
+                                    ctx.strokeStyle = line.stroke;
+                                    ctx.fillStyle = line.fill;
                                     ctx.beginPath();
                                     ctx.moveTo(area.left, yPos);
                                     ctx.lineTo(area.right, yPos);
                                     ctx.stroke();
-                                    ctx.fillText(String(val), area.right - 4, yPos - 3);
+                                    ctx.fillText(String(line.val), area.right - 4, yPos - 3);
                                 }
                             });
                             ctx.restore();
