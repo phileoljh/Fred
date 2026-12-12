@@ -77,6 +77,10 @@ def update_data():
                 process_item(item)
                 
         conn.commit()
+
+        # 每日同步最近 30 天的貪婪指數歷史數據（於 session 有效期間內執行一次）
+        print("Syncing recent Fear & Greed Index (30 days)...")
+        update_fear_greed(conn, days_back=30, session=session)
     
     # Calculate SOFR - IORB spread historically based on recent intersecting dates
     c.execute("SELECT date, value FROM observations WHERE series_id='SOFR' ORDER BY date DESC LIMIT 400")
@@ -124,10 +128,6 @@ def update_data():
             except ValueError:
                 pass
                 
-        # 每日同步最近 30 天的貪婪指數歷史數據
-        print("Syncing recent Fear & Greed Index (30 days)...")
-        update_fear_greed(conn, days_back=30, session=session)
-        
     conn.commit()
     conn.close()
 

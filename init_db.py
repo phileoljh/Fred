@@ -175,6 +175,10 @@ def initialize_database():
                 process_item(item)
                 
         conn.commit()
+
+        # 初始化載入 600 天的貪婪指數歷史數據以與圖表完全對齊（於 session 有效期間內執行）
+        print("Initializing Fear & Greed Index history (Limit: 600 days)...")
+        update_fear_greed(conn, days_back=600, session=session)
     
     # Calculate SOFR - IORB spread historically
     c.execute("SELECT date, value FROM observations WHERE series_id='SOFR' ORDER BY date DESC LIMIT 400")
@@ -215,11 +219,6 @@ def initialize_database():
                 pass
                 
     conn.commit()
-    
-    # 初始化載入 600 天的貪婪指數歷史數據以與圖表完全對齊
-    print("Initializing Fear & Greed Index history (Limit: 600 days)...")
-    update_fear_greed(conn, days_back=600, session=session)
-    
     conn.close()
 
 
