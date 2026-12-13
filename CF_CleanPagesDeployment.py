@@ -98,6 +98,17 @@ def delete_deployment(dep_id: str):
         return False, f"{resp.status_code}: {resp.text}"
     return False, "429 rate limit exceeded after retries"
 
+def _extract_commit_message(dep: dict) -> str:
+    """從 Cloudflare Pages 部署資料安全擷取 Git Commit Message 首行標題。"""
+    trigger = dep.get("deployment_trigger") or {}
+    metadata = trigger.get("metadata") or {}
+    raw_message = metadata.get("commit_message")
+    if not isinstance(raw_message, str):
+        return "(無 commit message)"
+    lines = [line.strip() for line in raw_message.splitlines() if line.strip()]
+    return lines[0] if lines else "(無 commit message)"
+
+
 def main():
     all_deps = fetch_all_deployments()
     # 依建立時間由新到舊排序
@@ -115,18 +126,19 @@ def main():
         except ValueError:
             continue
         if created_dt < cutoff_time:
-            candidates.append((dep["id"], created_str, dep.get("url", "")))
+            commit_msg = _extract_commit_message(dep)
+            candidates.append((dep["id"], created_str, commit_msg, dep.get("url", "")))
 
     print(f"Total deployments: {len(all_deps)} | Candidates to delete: {len(candidates)} | DRY_RUN={DRY_RUN}")
-    for dep_id, created_str, url in candidates:
-        print(f"  - {dep_id} | {created_str} | {url}")
+    for dep_id, created_str, commit_msg, url in candidates:
+        print(f"  - {dep_id} | {created_str} | {url} | {commit_msg}")
 
     if DRY_RUN or not candidates:
         return
 
-    for dep_id, created_str, _ in candidates:
+    for dep_id, created_str, commit_msg, _ in candidates:
         ok, info = delete_deployment(dep_id)
-        print(f"DELETE {dep_id} ({created_str}) -> ok={ok}, status={info}")
+        print(f"DELETE {dep_id} ({created_str}) -> ok={ok}, status={info} | {commit_msg}")
         time.sleep(0.3)
 
 if __name__ == "__main__":

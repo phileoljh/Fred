@@ -100,7 +100,7 @@ python combined.py
 * **Framework preset (框架預設)：** `None`
 * **Build command (組建命令)：**
   ```bash
-  pip install -r requirements.txt && python init_db.py && python generate_html.py && python combined.py && python send_email.py && mkdir -p dist && mv *.html dist/
+  python -u init_db.py && python generate_html.py && python combined.py && python send_email.py && mkdir -p dist && mv *.html dist/
   ```
 * **Build output directory (組建輸出目錄)：** `dist`
   * **⚠️ 常見錯誤：** 結尾嚴禁加上斜線 (不可寫成 `dist/`)，否則系統會報錯。

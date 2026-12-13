@@ -30,7 +30,7 @@ def fetch_historical_observations(series_id, units, limit=540, session=None):
         'units': units
     }
     try:
-        response = requester.get(url, params=params)
+        response = requester.get(url, params=params, timeout=15)
         response.raise_for_status()
         data = response.json()
         if 'observations' in data:
@@ -151,7 +151,7 @@ def initialize_database():
             }
             updated_at = datetime.now().isoformat()
             try:
-                r_info = session.get(series_url, params=series_params)
+                r_info = session.get(series_url, params=series_params, timeout=15)
                 if r_info.status_code == 200:
                     d_info = r_info.json()
                     if 'seriess' in d_info and len(d_info['seriess']) > 0:
