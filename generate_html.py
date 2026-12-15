@@ -577,8 +577,8 @@ def generate_html(data):
             }}
             
             .chart-container {{
-                flex: 1;
-                min-height: 120px;
+                height: 120px;
+                flex-shrink: 0;
                 width: 100%;
                 min-width: 0;
                 max-width: 100%;
@@ -713,11 +713,6 @@ def generate_html(data):
                 grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
             }}
 
-            .frequency-section-deferred {{
-                content-visibility: auto;
-                contain-intrinsic-size: auto none auto 900px;
-            }}
-
             .nav-link:focus-visible,
             .footer-btn:focus-visible,
             .card:focus-visible {{
@@ -791,7 +786,6 @@ def generate_html(data):
     # 將導航列插入 header 之後 (Insert nav_html after header)
     html_content += nav_html
 
-    section_idx = 0
     for cat in CATEGORIES:
         items = grouped[cat]
         if not items:
@@ -799,11 +793,8 @@ def generate_html(data):
         
         cat_anchor = f"cat-{cat.replace(' ', '-').replace('&', '').lower()}"
         safe_cat_title = html.escape(CAT_ZH.get(cat, cat), quote=True)
-        # 僅對首屏以下之板塊啟用 content-visibility: auto，避免延遲首屏渲染
-        section_cls = "frequency-section frequency-section-deferred" if section_idx > 0 else "frequency-section"
-        html_content += f'<section class="{section_cls}"><h2 id="{cat_anchor}" class="frequency-title">{safe_cat_title}</h2>'
+        html_content += f'<section class="frequency-section"><h2 id="{cat_anchor}" class="frequency-title">{safe_cat_title}</h2>'
         html_content += '<div class="grid">'
-        section_idx += 1
         
         for item in items:
             if item['id'] == 'FEAR_GREED_INDEX':
@@ -1076,6 +1067,31 @@ def generate_html(data):
                     });
                 } else {
                     chartConfigs.forEach(renderIndicatorChart);
+                }
+
+                // 字體與外部資源載入完成後，若網址帶有 #錨點且使用者尚未手動捲動，補做一次精準定位
+                if (window.location.hash) {
+                    let userInteracted = false;
+                    const markInteracted = () => { userInteracted = true; };
+                    window.addEventListener('wheel', markInteracted, { passive: true, once: true });
+                    window.addEventListener('touchstart', markInteracted, { passive: true, once: true });
+                    window.addEventListener('keydown', markInteracted, { passive: true, once: true });
+
+                    const realignHash = () => {
+                        if (userInteracted) return;
+                        try {
+                            const targetId = decodeURIComponent(window.location.hash.slice(1));
+                            const targetEl = document.getElementById(targetId);
+                            if (targetEl) {
+                                targetEl.scrollIntoView({ behavior: 'auto', block: 'start' });
+                            }
+                        } catch (e) {}
+                    };
+
+                    if (document.fonts && document.fonts.ready) {
+                        document.fonts.ready.then(realignHash);
+                    }
+                    window.addEventListener('load', realignHash, { once: true });
                 }
             });
         </script>

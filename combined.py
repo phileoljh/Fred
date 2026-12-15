@@ -733,6 +733,40 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 min-width: 0;
                 overflow: hidden;
             }}
+            .chart-container canvas {{
+                cursor: crosshair;
+                user-select: none;
+                -webkit-user-select: none;
+                touch-action: pan-y;
+            }}
+            .range-float-card {{
+                position: absolute;
+                top: 10px;
+                left: 0;
+                z-index: 5;
+                display: none;
+                pointer-events: none;
+                padding: 8px 12px;
+                border-radius: 8px;
+                background: rgba(13, 17, 23, 0.92);
+                border: 1.5px solid #58a6ff;
+                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+                font-size: 0.82rem;
+                line-height: 1.5;
+                color: #e6edf3;
+                max-width: calc(100% - 24px);
+                font-variant-numeric: tabular-nums;
+            }}
+            .range-float-card .rf-title {{
+                font-weight: 700;
+                margin-bottom: 2px;
+                white-space: nowrap;
+            }}
+            .range-float-card .rf-row {{
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }}
             .table-wrapper {{
                 width: 100%;
                 overflow-x: auto;
@@ -900,7 +934,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             <div class="composite-card">
                 <h2 class="card-title">市場情緒與信用風險歷史趨勢 (Market Sentiment &amp; Credit Risk History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
-                    過去 18 個月 S&amp;P 500、貪婪指數與 CCC 級高收益債有效殖利率的動態變化（見頂背離合成線採 CCC 有效殖利率＋HY / BBB 利差正偏離）
+                    過去 18 個月 S&amp;P 500、貪婪指數與 CCC 級高收益債有效殖利率的動態變化（見頂背離合成線採 CCC 有效殖利率＋HY / BBB 利差正偏離；圖表上拖曳可量測區間）
                 </div>
                 <div class="chart-container history-chart-container" style="height: 400px;">
                     <canvas id="market_sentiment_chart" role="img" aria-label="市場情緒與信用風險歷史趨勢圖"></canvas>
@@ -909,7 +943,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             <div class="composite-card">
                 <h2 class="card-title">經濟情緒歷史趨勢 (Economic Sentiment History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
-                    過去 18 個月 Macro Index (宏觀)、Fast Index (快速)、S&amp;P 500 與 VIX 的動態變化
+                    過去 18 個月 Macro Index (宏觀)、Fast Index (快速)、S&amp;P 500 與 VIX 的動態變化（圖表上拖曳可量測區間）
                 </div>
                 <div class="chart-container history-chart-container" style="height: 400px;">
                     <canvas id="macro_sentiment_chart" role="img" aria-label="經濟情緒歷史趨勢圖"></canvas>
@@ -941,6 +975,172 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
         <script>
             document.addEventListener('DOMContentLoaded', function() {
                 if (typeof Chart === 'undefined') return;
+
+                // 共用工具：圖內浮動卡片 + 漲跌變色選取帶（全頁面圖表共用，免外部 DOM）
+                const rangeControllers = [];
+                const fmtSign = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
+                const shortLabel = (s) => {
+                    const raw = String(s || '');
+                    if (raw.includes('見頂背離指標')) return '見頂背離指標';
+                    if (raw.includes('CCC級高收益債有效殖利率')) return 'CCC 有效殖利率';
+                    if (raw.includes('S&P 500')) return 'S&P 500';
+                    return raw.replace(/\\s*\\([^)]*\\)\\s*/g, '').trim() || raw;
+                };
+                const getValidBounds = (arr, lo, hi) => {
+                    let a = -1, b = -1;
+                    for (let i = lo; i <= hi; i++) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { a = i; break; }
+                    for (let i = hi; i >= lo; i--) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { b = i; break; }
+                    return (a !== -1 && b !== -1) ? { a, b, v0: Number(arr[a]), v1: Number(arr[b]) } : null;
+                };
+                const calcDays = (d1, d2) => {
+                    const p1 = String(d1 || '').split('-').map(Number);
+                    const p2 = String(d2 || '').split('-').map(Number);
+                    if (p1.length !== 3 || p2.length !== 3) return null;
+                    const t1 = Date.UTC(p1[0], p1[1] - 1, p1[2]), t2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
+                    return (Number.isFinite(t1) && Number.isFinite(t2)) ? Math.max(0, Math.round((t2 - t1) / 86400000)) : null;
+                };
+
+                function createRangeMeasure(canvasEl, rawDatasets) {
+                    const cardEl = document.createElement('div');
+                    cardEl.className = 'range-float-card';
+                    if (canvasEl.parentNode) canvasEl.parentNode.appendChild(cardEl);
+
+                    const st = { chart: null, down: false, drag: false, active: false, downX: 0, p0: 0, i0: 0, i1: 0 };
+                    const clear = () => {
+                        st.down = st.drag = st.active = false;
+                        cardEl.style.display = 'none';
+                        if (st.chart) st.chart.draw();
+                    };
+                    const getIdx = (clientX) => {
+                        const c = st.chart, a = c && c.chartArea, x = c && c.scales && c.scales.x;
+                        if (!a || !x) return null;
+                        const relX = clientX - canvasEl.getBoundingClientRect().left;
+                        const idx = Math.round(Number(x.getValueForPixel(Math.max(a.left, Math.min(a.right, relX)))));
+                        return Number.isFinite(idx) ? Math.max(0, Math.min(c.data.labels.length - 1, idx)) : null;
+                    };
+                    const inArea = (clientX, clientY) => {
+                        const a = st.chart && st.chart.chartArea;
+                        if (!a) return false;
+                        const r = canvasEl.getBoundingClientRect();
+                        const x = clientX - r.left, y = clientY - r.top;
+                        return x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
+                    };
+
+                    const plugin = {
+                        id: 'rangeMeasureFloat',
+                        afterDatasetsDraw: (chart) => {
+                            if (!st.active) { cardEl.style.display = 'none'; return; }
+                            const xScale = chart.scales.x, area = chart.chartArea;
+                            const lo = Math.min(st.i0, st.i1), hi = Math.max(st.i0, st.i1);
+                            const x1 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(lo)));
+                            const x2 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(hi)));
+
+                            // 蒐集可見曲線統計，並以 S&P 500（或第一條可見線）決定漲跌主題色
+                            const rows = [];
+                            let primaryDiff = 0, primaryFound = false;
+                            chart.data.datasets.forEach((ds, idx) => {
+                                if (!chart.isDatasetVisible(idx)) return;
+                                const raw = (rawDatasets && rawDatasets[idx]) || ds;
+                                const bnd = getValidBounds(ds.data, lo, hi);
+                                if (!bnd) return;
+                                const diff = bnd.v1 - bnd.v0;
+                                const isSP = /S&P\\s*500/i.test(String(raw.label || ''));
+                                if (isSP || !primaryFound) { primaryDiff = diff; primaryFound = true; }
+
+                                const dec = Number.isInteger(raw.decimals) ? raw.decimals : 2;
+                                const fmtVal = (v) => raw.format ? raw.format.replace('{value}', v.toFixed(dec)) : (v.toFixed(dec) + (raw.unit || ''));
+                                const isRate = raw.unit === '%' || (typeof raw.format === 'string' && raw.format.includes('%'));
+                                const isPct = !isRate && (Boolean(raw.format) || /S&P\\s*500|VIX/i.test(String(raw.label || '')));
+
+                                let deltaStr = fmtSign(diff, dec);
+                                if (isRate) deltaStr = fmtSign(diff, dec) + '% / ' + (diff > 0 ? '+' : '') + Math.round(diff * 100) + ' bps';
+                                else if (isPct && Math.abs(bnd.v0) > 1e-9) deltaStr = fmtSign((diff / Math.abs(bnd.v0)) * 100, 2) + '%';
+
+                                rows.push({
+                                    name: shortLabel(raw.label),
+                                    deltaStr,
+                                    rangeStr: fmtVal(bnd.v0) + ' → ' + fmtVal(bnd.v1),
+                                    color: diff > 1e-9 ? '#3fb950' : (diff < -1e-9 ? '#f85149' : '#c9d1d9')
+                                });
+                            });
+
+                            const theme = primaryDiff > 1e-9
+                                ? { stroke: '#3fb950', fill: 'rgba(63, 185, 80, 0.14)' }
+                                : (primaryDiff < -1e-9
+                                    ? { stroke: '#f85149', fill: 'rgba(248, 81, 73, 0.14)' }
+                                    : { stroke: '#58a6ff', fill: 'rgba(88, 166, 255, 0.14)' });
+
+                            // 繪製漲跌變色選取帶與起訖虛線
+                            const ctx = chart.ctx;
+                            ctx.save();
+                            ctx.fillStyle = theme.fill;
+                            ctx.fillRect(Math.min(x1, x2), area.top, Math.max(1, Math.abs(x2 - x1)), area.bottom - area.top);
+                            ctx.strokeStyle = theme.stroke;
+                            ctx.lineWidth = 1.5;
+                            ctx.setLineDash([4, 4]);
+                            [x1, x2].forEach(px => { ctx.beginPath(); ctx.moveTo(px, area.top); ctx.lineTo(px, area.bottom); ctx.stroke(); });
+                            ctx.restore();
+
+                            // 更新圖內浮動卡片內容與定位
+                            const d1 = chart.data.labels[lo] || '', d2 = chart.data.labels[hi] || '';
+                            const days = calcDays(d1, d2);
+                            const dur = days === null ? '' : (days >= 14 ? '（' + Math.round(days / 7) + ' 週 · ' + days + ' 天）' : '（' + days + ' 天）');
+                            cardEl.textContent = '';
+                            cardEl.style.borderColor = theme.stroke;
+
+                            const titleEl = document.createElement('div');
+                            titleEl.className = 'rf-title';
+                            titleEl.textContent = d1 + ' → ' + d2 + dur;
+                            cardEl.appendChild(titleEl);
+
+                            rows.forEach(r => {
+                                const rowEl = document.createElement('div');
+                                rowEl.className = 'rf-row';
+                                rowEl.style.color = r.color;
+                                rowEl.textContent = r.name + ': ' + r.deltaStr + '（' + r.rangeStr + '）';
+                                cardEl.appendChild(rowEl);
+                            });
+
+                            cardEl.style.display = 'block';
+                            const cardW = cardEl.offsetWidth || 220;
+                            const leftPx = Math.max(area.left + 6, Math.min(area.right - cardW - 6, (x1 + x2) / 2 - cardW / 2));
+                            cardEl.style.left = leftPx + 'px';
+                            cardEl.style.top = (area.top + 8) + 'px';
+                        }
+                    };
+
+                    const bind = (chart) => {
+                        st.chart = chart;
+                        canvasEl.addEventListener('pointerdown', (e) => {
+                            if ((e.pointerType === 'mouse' && e.button !== 0) || !inArea(e.clientX, e.clientY)) return;
+                            const idx = getIdx(e.clientX);
+                            if (idx === null) return;
+                            st.down = true; st.drag = false; st.downX = e.clientX; st.p0 = idx;
+                            try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+                        });
+                        canvasEl.addEventListener('pointermove', (e) => {
+                            if (!st.down) return;
+                            if (!st.drag && Math.abs(e.clientX - st.downX) > 4) { st.drag = true; st.active = true; st.i0 = st.p0; }
+                            if (!st.drag) return;
+                            const idx = getIdx(e.clientX);
+                            if (idx !== null) { st.i1 = idx; chart.draw(); }
+                        });
+                        const end = (e) => {
+                            if (!st.down) return;
+                            const wasDrag = st.drag;
+                            st.down = st.drag = false;
+                            try { canvasEl.releasePointerCapture(e.pointerId); } catch (_) {}
+                            if ((!wasDrag && st.active && inArea(e.clientX, e.clientY)) || (wasDrag && st.i0 === st.i1)) clear();
+                        };
+                        canvasEl.addEventListener('pointerup', end);
+                        canvasEl.addEventListener('pointercancel', end);
+                    };
+
+                    const ctrl = { plugin, bind, clear };
+                    rangeControllers.push(ctrl);
+                    return ctrl;
+                }
+                document.addEventListener('keydown', (e) => { if (e.key === 'Escape') rangeControllers.forEach(c => c.clear()); });
 
                 // 1. 渲染兩張歷史趨勢圖（市場情緒與信用風險 / 宏觀與快速經濟情緒）
                 (function() {
@@ -1013,9 +1213,10 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
 
                     const marketCtx = document.getElementById('market_sentiment_chart');
                     if (marketCtx && Array.isArray(historyData.market_datasets)) {
-                        new Chart(marketCtx, {
+                        const marketRange = createRangeMeasure(marketCtx, historyData.market_datasets);
+                        const marketChart = new Chart(marketCtx, {
                             type: 'line',
-                            plugins: [y2ThresholdLines],
+                            plugins: [y2ThresholdLines, marketRange.plugin],
                             data: {
                                 labels: historyData.labels,
                                 datasets: formatDatasets(historyData.market_datasets)
@@ -1066,13 +1267,16 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                                 }
                             }
                         });
+                        marketRange.bind(marketChart);
                     }
 
                     // 圖表 2：經濟情緒歷史趨勢（Macro Index + Fast Index + S&P 500 + VIX）
                     const macroCtx = document.getElementById('macro_sentiment_chart');
                     if (macroCtx && Array.isArray(historyData.macro_datasets)) {
-                        new Chart(macroCtx, {
+                        const macroRange = createRangeMeasure(macroCtx, historyData.macro_datasets);
+                        const macroChart = new Chart(macroCtx, {
                             type: 'line',
+                            plugins: [macroRange.plugin],
                             data: {
                                 labels: historyData.labels,
                                 datasets: formatDatasets(historyData.macro_datasets)
@@ -1112,6 +1316,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                                 }
                             }
                         });
+                        macroRange.bind(macroChart);
                     }
                 })();
 
@@ -1128,8 +1333,10 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                         if (!ctx || ctx.dataset.rendered) return;
                         ctx.dataset.rendered = '1';
 
-                        new Chart(ctx, {
+                        const groupRange = createRangeMeasure(ctx, group.datasets);
+                        const groupChart = new Chart(ctx, {
                             type: 'line',
+                            plugins: [groupRange.plugin],
                             data: {
                                 labels: group.labels,
                                 datasets: group.datasets.map(ds => ({
@@ -1169,6 +1376,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                                 }
                             }
                         });
+                        groupRange.bind(groupChart);
                     }
 
                     if ('IntersectionObserver' in window) {
