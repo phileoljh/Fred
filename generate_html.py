@@ -378,15 +378,29 @@ def generate_html(data):
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="color-scheme" content="dark">
         <title>FRED 總體經濟數據儀表板 (Macroeconomic Dashboard)</title>
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
         <!-- Include Chart.js -->
         <meta name="referrer" content="strict-origin-when-cross-origin">
-        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
         <style>
+            @property --nav-fade-start {{
+                syntax: "<length>";
+                inherits: false;
+                initial-value: 0px;
+            }}
+
+            @property --nav-fade-end {{
+                syntax: "<length>";
+                inherits: false;
+                initial-value: 0px;
+            }}
+
             :root {{
+                color-scheme: dark;
                 --bg-color: #0d1117;
                 --surface-color: #161b22;
                 --border-color: #30363d;
@@ -428,6 +442,7 @@ def generate_html(data):
                 background: -webkit-linear-gradient(45deg, #58a6ff, #a371f7);
                 -webkit-background-clip: text;
                 -webkit-text-fill-color: transparent;
+                text-wrap: balance;
             }}
             
             p.subtitle {{
@@ -436,16 +451,21 @@ def generate_html(data):
             }}
             
             .frequency-section {{
+                scroll-margin-top: 100px; /* 確保點擊連結跳轉後區段標題不會被導航列遮住 */
                 margin-bottom: 60px;
+            }}
+
+            .frequency-section:focus:not(:focus-visible) {{
+                outline: none;
             }}
             
             .frequency-title {{
-                scroll-margin-top: 100px; /* 確保點擊連結跳轉後標題不會被導航列遮住 */
                 font-size: 1.8rem;
                 border-bottom: 2px solid var(--border-color);
                 padding-bottom: 10px;
                 margin-bottom: 30px;
                 color: #fff;
+                text-wrap: balance;
             }}
             
             .category-title {{
@@ -460,7 +480,7 @@ def generate_html(data):
             
             .grid {{
                 display: grid;
-                grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+                grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
                 gap: 25px;
                 min-width: 0;
             }}
@@ -470,7 +490,7 @@ def generate_html(data):
                 border: 1px solid var(--border-color);
                 border-radius: 16px;
                 padding: 24px;
-                transition: transform 0.2s ease, box-shadow 0.2s ease;
+                transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
                 backdrop-filter: blur(10px);
                 position: relative;
                 overflow: hidden;
@@ -493,14 +513,21 @@ def generate_html(data):
             }}
             
             .card:hover {{
-                transform: translateY(-5px);
                 box-shadow: 0 10px 30px rgba(0,0,0,0.5);
                 border-color: var(--accent);
             }}
             
             .card:hover::before {{
                 opacity: 1;
-                animation: flow 2s linear infinite;
+            }}
+
+            @media (prefers-reduced-motion: no-preference) {{
+                .card:hover {{
+                    transform: translateY(-5px);
+                }}
+                .card:hover::before {{
+                    animation: flow 2s linear infinite;
+                }}
             }}
             
             @keyframes flow {{
@@ -527,6 +554,7 @@ def generate_html(data):
                 font-weight: 500;
                 color: #fff;
                 line-height: 1.3;
+                text-wrap: balance;
             }}
             
             .card-title-en {{
@@ -550,6 +578,7 @@ def generate_html(data):
                 color: #fff;
                 white-space: nowrap;
                 flex-shrink: 0;
+                font-variant-numeric: tabular-nums;
             }}
 
             .card-meta-col {{
@@ -566,6 +595,7 @@ def generate_html(data):
                 align-items: center;
                 gap: 5px;
                 white-space: nowrap;
+                font-variant-numeric: tabular-nums;
             }}
 
             .baseline-badge {{
@@ -575,6 +605,7 @@ def generate_html(data):
                 flex-wrap: wrap;
                 align-items: center;
                 gap: 4px 6px;
+                font-variant-numeric: tabular-nums;
             }}
             
             .badge {{
@@ -599,8 +630,7 @@ def generate_html(data):
                 font-weight: 800;
                 white-space: nowrap;
                 margin-left: 10px;
-                box-shadow: 0 0 12px rgba(255, 69, 0, 0.6);
-                animation: pulse-1d 1.2s infinite;
+                box-shadow: 0 0 12px rgba(255, 69, 0, 0.65);
             }}
             .badge-new-3d {{
                 display: inline-block;
@@ -612,8 +642,7 @@ def generate_html(data):
                 font-weight: 700;
                 white-space: nowrap;
                 margin-left: 10px;
-                box-shadow: 0 0 10px rgba(248, 81, 73, 0.4);
-                animation: pulse-3d 2s infinite;
+                box-shadow: 0 0 10px rgba(248, 81, 73, 0.45);
             }}
             .badge-new-7d {{
                 display: inline-block;
@@ -625,21 +654,29 @@ def generate_html(data):
                 font-weight: 700;
                 white-space: nowrap;
                 margin-left: 10px;
-                box-shadow: 0 0 8px rgba(31, 111, 235, 0.3);
-                animation: pulse-7d 3s infinite;
+                box-shadow: 0 0 8px rgba(31, 111, 235, 0.35);
             }}
-            
-            @keyframes pulse-1d {{
-                0%, 100% {{ box-shadow: 0 0 16px rgba(255, 69, 0, 0.9); transform: scale(1); opacity: 1; }}
-                50% {{ box-shadow: 0 0 4px rgba(255, 69, 0, 0.3); transform: scale(0.97); opacity: 0.85; }}
+
+            /* 改為合成層屬性（transform / opacity）且進場脈動 3 次後停在穩定光暈，避免靜置時持續觸發主執行緒重繪 */
+            @media (prefers-reduced-motion: no-preference) {{
+                .badge-new-1d {{
+                    animation: pulse-badge-strong 1.2s ease-in-out 3;
+                }}
+                .badge-new-3d {{
+                    animation: pulse-badge-soft 1.6s ease-in-out 3;
+                }}
+                .badge-new-7d {{
+                    animation: pulse-badge-soft 2s ease-in-out 3;
+                }}
             }}
-            @keyframes pulse-3d {{
-                0%, 100% {{ box-shadow: 0 0 14px rgba(248, 81, 73, 0.7); opacity: 1; }}
-                50% {{ box-shadow: 0 0 4px rgba(248, 81, 73, 0.2); opacity: 0.85; }}
+
+            @keyframes pulse-badge-strong {{
+                0%, 100% {{ transform: scale(1); opacity: 1; }}
+                50% {{ transform: scale(0.95); opacity: 0.8; }}
             }}
-            @keyframes pulse-7d {{
-                0%, 100% {{ box-shadow: 0 0 12px rgba(31, 111, 235, 0.6); opacity: 1; }}
-                50% {{ box-shadow: 0 0 2px rgba(31, 111, 235, 0.1); opacity: 0.85; }}
+            @keyframes pulse-badge-soft {{
+                0%, 100% {{ opacity: 1; }}
+                50% {{ opacity: 0.78; }}
             }}
             
             .chart-container {{
@@ -659,7 +696,7 @@ def generate_html(data):
  
             a {{ text-decoration: none; }}
 
-            /* 導航列樣式 (Navigation Bar Styles) - 精緻磨砂玻璃質感 */
+            /* 導航列樣式 (Navigation Bar Styles) - 精緻磨砂玻璃質感與可捲動邊緣淡出提示 */
             .nav-container {{
                 position: sticky;
                 top: 0;
@@ -672,7 +709,6 @@ def generate_html(data):
                 padding: 15px 20px;
                 display: flex;
                 justify-content: center;
-                overflow-x: auto;
             }}
             
             .nav-wrapper {{
@@ -682,7 +718,36 @@ def generate_html(data):
                 width: 100%;
                 justify-content: center;
                 white-space: nowrap;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
                 scrollbar-width: none; /* Firefox */
+                scroll-padding-inline: 2.5rem;
+                scroll-target-group: auto;
+                --nav-fade-size: 2.5rem;
+                mask:
+                    linear-gradient(black, black) no-clip subtract,
+                    linear-gradient(to right, black, transparent) 0 0 / var(--nav-fade-start) 100% no-repeat no-clip,
+                    linear-gradient(to right, transparent, black) 100% 0 / var(--nav-fade-end) 100% no-repeat no-clip;
+                animation: reveal-nav-fade-start linear both, hide-nav-fade-end linear both;
+                animation-timeline: scroll(self inline);
+                animation-range: 0 var(--nav-fade-size), calc(100% - var(--nav-fade-size)) 100%;
+                transition: --nav-fade-start 0.2s ease, --nav-fade-end 0.2s ease;
+            }}
+
+            .nav-wrapper.more-start {{
+                --nav-fade-start: var(--nav-fade-size);
+            }}
+
+            .nav-wrapper.more-end {{
+                --nav-fade-end: var(--nav-fade-size);
+            }}
+
+            @keyframes reveal-nav-fade-start {{
+                to {{ --nav-fade-start: var(--nav-fade-size); }}
+            }}
+
+            @keyframes hide-nav-fade-end {{
+                from {{ --nav-fade-end: var(--nav-fade-size); }}
             }}
             
             .nav-wrapper::-webkit-scrollbar {{
@@ -690,12 +755,13 @@ def generate_html(data):
             }}
             
             .nav-link {{
+                flex-shrink: 0;
                 color: var(--text-muted);
                 font-size: 0.85rem;
                 font-weight: 600;
                 padding: 8px 16px;
                 border-radius: 10px;
-                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+                transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
                 border: 1px solid transparent;
             }}
             
@@ -705,9 +771,19 @@ def generate_html(data):
                 border-color: rgba(88, 166, 255, 0.2);
             }}
 
-            /* 平滑滾動樣式 (Smooth Scroll) */
-            html {{
-                scroll-behavior: smooth;
+            /* Scrollspy 目前區段高亮（使用 :is() 確保不支援 :target-current 的瀏覽器仍套用 .target-current） */
+            .nav-link:is(:target-current, .target-current) {{
+                color: #fff;
+                background: rgba(88, 166, 255, 0.16);
+                border-color: rgba(88, 166, 255, 0.45);
+                box-shadow: inset 0 -2px 0 var(--accent);
+            }}
+
+            /* 平滑滾動樣式 (僅於使用者未開啟減少動態時啟用) */
+            @media (prefers-reduced-motion: no-preference) {{
+                html {{
+                    scroll-behavior: smooth;
+                }}
             }}
             /* 底部連結區塊樣式 (Footer Links) */
             .footer-links {{
@@ -728,7 +804,7 @@ def generate_html(data):
                 border-radius: 12px;
                 font-size: 0.95rem;
                 font-weight: 600;
-                transition: all 0.3s ease;
+                transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
                 display: flex;
                 align-items: center;
                 gap: 10px;
@@ -737,46 +813,17 @@ def generate_html(data):
             .footer-btn:hover {{
                 border-color: var(--accent);
                 background: rgba(88, 166, 255, 0.1);
-                transform: translateY(-2px);
                 color: var(--accent);
+            }}
+
+            @media (prefers-reduced-motion: no-preference) {{
+                .footer-btn:hover {{
+                    transform: translateY(-2px);
+                }}
             }}
 
             .footer-btn svg {{
                 opacity: 0.7;
-            }}
-
-            /* 響應式優化 (Responsive Adjustments) */
-            @media (max-width: 1024px) {{
-                .nav-container {{
-                    justify-content: flex-start;
-                    padding: 12px 16px;
-                    margin: -20px -16px 30px -16px;
-                    -webkit-overflow-scrolling: touch;
-                }}
-                .nav-wrapper {{
-                    justify-content: flex-start;
-                    width: max-content;
-                }}
-            }}
-
-            @media (max-width: 768px) {{
-                body {{
-                    padding: 20px 16px;
-                }}
-                .grid {{
-                    grid-template-columns: 1fr;
-                    gap: 16px;
-                }}
-                .card {{
-                    padding: 20px 16px;
-                }}
-            }}
-            :root {{
-                color-scheme: dark;
-            }}
-
-            .grid {{
-                grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
             }}
 
             .nav-link:focus-visible,
@@ -786,31 +833,31 @@ def generate_html(data):
                 outline-offset: 2px;
             }}
 
-            @media (max-width: 1024px) and (min-width: 769px) {{
+            /* 響應式優化 (Responsive Adjustments) */
+            @media (max-width: 1024px) {{
                 .nav-container {{
                     margin: -40px -20px 30px -20px;
                     padding: 12px 20px;
                 }}
+                .nav-wrapper {{
+                    justify-content: flex-start;
+                }}
             }}
 
             @media (max-width: 768px) {{
+                body {{
+                    padding: 20px 16px;
+                }}
                 .nav-container {{
                     margin: -20px -16px 24px -16px;
                     padding: 12px 16px;
                 }}
                 .grid {{
                     grid-template-columns: 1fr;
+                    gap: 16px;
                 }}
-            }}
-
-            @media (prefers-reduced-motion: reduce) {{
-                html {{
-                    scroll-behavior: auto;
-                }}
-                *, *::before, *::after {{
-                    animation-duration: 0.01ms !important;
-                    animation-iteration-count: 1 !important;
-                    transition-duration: 0.01ms !important;
+                .card {{
+                    padding: 20px 16px;
                 }}
             }}
         </style>
@@ -859,7 +906,7 @@ def generate_html(data):
         
         cat_anchor = f"cat-{cat.replace(' ', '-').replace('&', '').lower()}"
         safe_cat_title = html.escape(CAT_ZH.get(cat, cat), quote=True)
-        html_content += f'<section class="frequency-section"><h2 id="{cat_anchor}" class="frequency-title">{safe_cat_title}</h2>'
+        html_content += f'<section id="{cat_anchor}" class="frequency-section" tabindex="-1"><h2 class="frequency-title">{safe_cat_title}</h2>'
         html_content += '<div class="grid">'
         
         for item in items:
@@ -1188,6 +1235,66 @@ def generate_html(data):
                         document.fonts.ready.then(realignHash);
                     }
                     window.addEventListener('load', realignHash, { once: true });
+                }
+
+                // 導覽列 Scrollspy（原生 scroll-target-group 同步 aria-current，舊瀏覽器降級為 IntersectionObserver）
+                const navWrapper = document.querySelector('.nav-wrapper');
+                const navLinks = Array.from(document.querySelectorAll('.nav-wrapper .nav-link'));
+                if (navWrapper && navLinks.length > 0) {
+                    const supportsScrollTargetGroup = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('scroll-target-group', 'auto');
+                    if (supportsScrollTargetGroup) {
+                        const syncAriaCurrent = () => {
+                            const activeLink = navWrapper.querySelector('.nav-link:target-current');
+                            navLinks.forEach(link => {
+                                link.setAttribute('aria-current', link === activeLink ? 'true' : 'false');
+                            });
+                        };
+                        syncAriaCurrent();
+                        document.addEventListener('scrollend', syncAriaCurrent, { passive: true });
+                    } else if ('IntersectionObserver' in window) {
+                        const linkById = new Map();
+                        navLinks.forEach(link => {
+                            const href = link.getAttribute('href') || '';
+                            if (href.startsWith('#')) linkById.set(href.slice(1), link);
+                        });
+                        const trackedSections = Array.from(linkById.keys())
+                            .map(id => document.getElementById(id))
+                            .filter(Boolean);
+
+                        const spyObserver = new IntersectionObserver(entries => {
+                            entries.forEach(entry => {
+                                if (!entry.isIntersecting) return;
+                                const activeLink = linkById.get(entry.target.id);
+                                navLinks.forEach(link => {
+                                    const isActive = link === activeLink;
+                                    link.classList.toggle('target-current', isActive);
+                                    link.setAttribute('aria-current', isActive ? 'true' : 'false');
+                                });
+                            });
+                        }, { rootMargin: '-20% 0px -65% 0px', threshold: 0 });
+
+                        trackedSections.forEach(sec => spyObserver.observe(sec));
+                    }
+
+                    // 橫向導覽列邊緣淡出提示降級（不支援 animation-timeline: scroll() 時以 IntersectionObserver 控制）
+                    const supportsScrollTimeline = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('animation-timeline', 'scroll()');
+                    if (!supportsScrollTimeline && 'IntersectionObserver' in window) {
+                        const firstLink = navWrapper.firstElementChild;
+                        const lastLink = navWrapper.lastElementChild;
+                        if (firstLink && lastLink) {
+                            const fadeObserver = new IntersectionObserver(entries => {
+                                entries.forEach(entry => {
+                                    if (entry.target === firstLink) {
+                                        navWrapper.classList.toggle('more-start', entry.intersectionRatio < 1);
+                                    } else if (entry.target === lastLink) {
+                                        navWrapper.classList.toggle('more-end', entry.intersectionRatio < 1);
+                                    }
+                                });
+                            }, { root: navWrapper, threshold: 1, rootMargin: '1px' });
+                            fadeObserver.observe(firstLink);
+                            fadeObserver.observe(lastLink);
+                        }
+                    }
                 }
             });
         </script>

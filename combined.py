@@ -611,17 +611,22 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="color-scheme" content="dark">
         <title>FRED 綜合對比分析 (Comparative Analysis)</title>
         <meta name="referrer" content="strict-origin-when-cross-origin">
-        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
         <style>
             :root {{
+                color-scheme: dark;
                 --bg-color: #0d1117;
                 --surface-color: #161b22;
                 --border-color: #30363d;
                 --text-main: #c9d1d9;
                 --text-muted: #8b949e;
                 --accent: #58a6ff;
+            }}
+            *, *::before, *::after {{
+                box-sizing: border-box;
             }}
             body {{
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
@@ -632,11 +637,12 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             }}
             .container {{ max-width: 1200px; margin: 0 auto; }}
             header {{ text-align: center; margin-bottom: 50px; }}
-            h1 {{ color: #fff; margin-bottom: 10px; }}
+            h1 {{ color: #fff; margin-bottom: 10px; text-wrap: balance; }}
             .grid {{
                 display: grid;
-                grid-template-columns: repeat(auto-fill, minmax(550px, 1fr));
+                grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
                 gap: 25px;
+                min-width: 0;
             }}
             .card {{
                 background: var(--surface-color);
@@ -645,42 +651,58 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 padding: 24px;
                 display: flex;
                 flex-direction: column;
+                min-width: 0;
+                max-width: 100%;
             }}
             .card-title {{
                 font-size: 1.1rem;
                 font-weight: 600;
                 margin-bottom: 20px;
                 color: var(--accent);
+                text-wrap: balance;
             }}
-            .chart-container {{ min-height: 300px; position: relative; }}
+            h2.card-title {{
+                margin-top: 0;
+            }}
+            .chart-container {{
+                min-height: 300px;
+                position: relative;
+                width: 100%;
+                min-width: 0;
+                overflow: hidden;
+            }}
             .composite-card {{
                 background: var(--surface-color);
                 border: 1px solid var(--border-color);
                 border-radius: 12px;
                 padding: 24px;
                 margin-bottom: 30px;
+                min-width: 0;
+                max-width: 100%;
             }}
             .score-display {{
                 font-size: 4rem;
                 font-weight: bold;
                 text-align: center;
                 margin: 20px 0;
+                font-variant-numeric: tabular-nums;
             }}
             .score-positive {{ color: #3fb950; }}
             .score-negative {{ color: #f85149; }}
             .score-neutral {{ color: #c9d1d9; }}
-            .comp-table {{ width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 0.9rem; }}
+            .comp-table {{ width: 100%; min-width: 640px; border-collapse: collapse; margin-top: 0; font-size: 0.9rem; }}
             .comp-table th, .comp-table td {{ padding: 10px; text-align: left; border-bottom: 1px solid var(--border-color); }}
-            .comp-table th {{ color: var(--text-muted); }}
+            .comp-table th {{ color: var(--text-muted); text-wrap: balance; }}
+            .comp-table thead th {{
+                position: sticky;
+                inset-block-start: 0;
+                background: var(--surface-color);
+                z-index: 1;
+            }}
+            .comp-table td {{ font-variant-numeric: tabular-nums; }}
             .status-favorable {{ color: #3fb950; }}
             .status-unfavorable {{ color: #f85149; }}
             .status-neutral {{ color: var(--text-muted); }}
-            :root {{
-                color-scheme: dark;
-            }}
-            *, *::before, *::after {{
-                box-sizing: border-box;
-            }}
             .top-nav {{
                 display: flex;
                 justify-content: center;
@@ -713,25 +735,9 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 outline: 2px solid var(--accent);
                 outline-offset: 2px;
             }}
-            .grid {{
-                grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
-                min-width: 0;
-            }}
-            .card, .composite-card {{
-                min-width: 0;
-                max-width: 100%;
-            }}
             .card-deferred {{
                 content-visibility: auto;
                 contain-intrinsic-size: auto none auto 380px;
-            }}
-            h2.card-title {{
-                margin-top: 0;
-            }}
-            .chart-container {{
-                width: 100%;
-                min-width: 0;
-                overflow: hidden;
             }}
             .chart-container canvas {{
                 cursor: crosshair;
@@ -769,14 +775,11 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             }}
             .table-wrapper {{
                 width: 100%;
-                overflow-x: auto;
+                max-height: min(560px, 75vh);
+                overflow: auto;
                 -webkit-overflow-scrolling: touch;
                 margin-top: 16px;
                 border-radius: 8px;
-            }}
-            .comp-table {{
-                min-width: 640px;
-                margin-top: 0;
             }}
             @media (max-width: 768px) {{
                 body {{
@@ -800,14 +803,6 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 }}
                 .history-chart-container {{
                     height: 300px !important;
-                }}
-            }}
-            @media (prefers-reduced-motion: reduce) {{
-                *, *::before, *::after {{
-                    animation-duration: 0.01ms !important;
-                    animation-iteration-count: 1 !important;
-                    transition-duration: 0.01ms !important;
-                    scroll-behavior: auto !important;
                 }}
             }}
         </style>
