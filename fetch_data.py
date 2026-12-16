@@ -30,6 +30,25 @@ def update_data():
                 
             # Fetch Window Limit (API)
             fetch_limit = item.get('points', 30)
+
+            # 若資料庫中該指標近 18 個月尚無歷史資料（例如新加入的指標），自動放大抓取筆數以補齊 18 個月完整區間
+            c.execute(
+                "SELECT COUNT(*) FROM observations WHERE series_id=? AND date >= date('now', '-18 months')",
+                (series_id,)
+            )
+            existing_count = c.fetchone()[0]
+            if existing_count == 0:
+                true_freq = item.get('true_freq', 'monthly')
+                if true_freq == 'daily':
+                    init_limit = int(18 * 22)      # 約 396 個交易日
+                elif true_freq == 'weekly':
+                    init_limit = int(18 * 4.345)   # 約 78 週
+                elif true_freq == 'quarterly':
+                    init_limit = int(18 / 3.0)     # 6 季
+                else:
+                    init_limit = 18
+                fetch_limit = max(fetch_limit, init_limit)
+                print(f"No 18-month history found for {series_id}; expanding fetch limit to {fetch_limit}...")
             
             print(f"Fetching history for {series_id} (Limit: {fetch_limit})...")
             observations = fetch_historical_observations(series_id, item['units'], fetch_limit, session=session)

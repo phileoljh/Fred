@@ -126,8 +126,12 @@ INDICATORS = [
     {"id": "A091RC1Q027SBEA", "name": "聯邦利息支出 (Federal Interest Payments)", "freq": "Quarterly", "category": "Liquidity & Money Supply", "units": "lin", "format": "{value}T", "points": 24, "true_freq": "quarterly", "scale": 1000, "decimals": 2},
     {"id": "FGRECPT", "name": "聯邦財政收入 (Federal Government Current Receipts)", "freq": "Quarterly", "category": "Liquidity & Money Supply", "units": "lin", "format": "{value}T", "points": 24, "true_freq": "quarterly", "scale": 1000, "decimals": 2},
     
-    # Benchmarks (No Score - 歸類於 Market Benchmark，不在 index.html 顯示卡片，僅供 combined.html 對照使用)
+    # Benchmarks (No Score - 歸類於 Market Benchmark，不在 index.html 顯示卡片，僅供大盤總覽與 combined.html 對照使用)
     {"id": "SP500", "name": "S&P 500 指數 (SP500)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
+    # NASDAQ100：那斯達克 100 指數（對應 QQQ），與 SP500、DJIA 組成美股三大指數走勢對比圖。
+    {"id": "NASDAQ100", "name": "那斯達克 100 指數 (NASDAQ100)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
+    # DJIA：道瓊工業平均指數（對應 DIA），與 SP500、NASDAQ100 組成美股三大指數走勢對比圖。
+    {"id": "DJIA", "name": "道瓊工業指數 (DJIA)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
     # BAMLH0A3HYCEY：ICE BofA 美國 CCC 級及以下高收益債有效殖利率 (Effective Yield)，比對信用壓力與股債見頂背離。
     {"id": "BAMLH0A3HYCEY", "name": "CCC級高收益債有效殖利率 (CCC High Yield Effective Yield)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}%", "points": 30, "true_freq": "daily", "decimals": 2},
 ]

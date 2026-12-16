@@ -365,7 +365,69 @@ def get_data_for_ui():
     return ui_data
 
 
-def generate_html(data):
+# 美股三大指數（FRED 官方日線代碼，對應 SPY / QQQ / DIA）
+MARKET_INDEX_SPECS = [
+    {"id": "SP500",     "label": "S&P 500 (SPY)",    "color": "#58a6ff", "yAxisID": "y"},
+    {"id": "NASDAQ100", "label": "Nasdaq 100 (QQQ)", "color": "#a371f7", "yAxisID": "y2"},
+    {"id": "DJIA",      "label": "道瓊工業 (DIA)",    "color": "#3fb950", "yAxisID": "y3"},
+]
+
+
+def get_market_index_data():
+    """從 SQLite 讀取美股三大指數（SP500、NASDAQ100、DJIA）近 18 個月日線收盤價，對齊日期供多軸折線圖呈現。"""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+
+    raw_by_id = {}
+    all_dates = set()
+    for spec in MARKET_INDEX_SPECS:
+        try:
+            c.execute(
+                "SELECT date, value FROM observations WHERE series_id=? AND date >= date('now', '-18 months') ORDER BY date ASC",
+                (spec["id"],)
+            )
+            rows = c.fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+
+        date_map = {}
+        for dt, val_str in rows:
+            try:
+                val = float(val_str)
+                date_map[dt] = round(val, 2)
+                all_dates.add(dt)
+            except (ValueError, TypeError):
+                continue
+        raw_by_id[spec["id"]] = date_map
+
+    conn.close()
+
+    sorted_dates = sorted(all_dates)
+    if not sorted_dates:
+        return None
+
+    datasets = []
+    for spec in MARKET_INDEX_SPECS:
+        date_map = raw_by_id.get(spec["id"], {})
+        if not date_map:
+            continue
+        datasets.append({
+            "label": spec["label"],
+            "data": [date_map.get(dt) for dt in sorted_dates],
+            "borderColor": spec["color"],
+            "yAxisID": spec["yAxisID"],
+        })
+
+    if not datasets:
+        return None
+
+    return {"labels": sorted_dates, "datasets": datasets}
+
+
+def generate_html(data, market_indices=None):
+    if market_indices is None:
+        market_indices = get_market_index_data()
+
     grouped = {cat: [] for cat in CATEGORIES}
 
     for item in data:
@@ -703,6 +765,66 @@ def generate_html(data):
             .chart-container canvas {{
                 max-width: 100% !important;
             }}
+
+            /* 美股三大指數歷史趨勢卡片（仿造 combined.py 風格） */
+            .composite-card {{
+                background: var(--surface-color);
+                border: 1px solid var(--border-color);
+                border-radius: 12px;
+                padding: 24px;
+                margin-bottom: 40px;
+                min-width: 0;
+                max-width: 100%;
+            }}
+            .composite-card-title {{
+                font-size: 1.1rem;
+                font-weight: 600;
+                margin: 0 0 12px 0;
+                color: var(--accent);
+                text-wrap: balance;
+            }}
+            .history-chart-container {{
+                height: 400px;
+                position: relative;
+                width: 100%;
+                min-width: 0;
+                overflow: hidden;
+            }}
+            .history-chart-container canvas {{
+                max-width: 100% !important;
+                cursor: crosshair;
+                user-select: none;
+                -webkit-user-select: none;
+                touch-action: pan-y;
+            }}
+            .range-float-card {{
+                position: absolute;
+                top: 10px;
+                left: 0;
+                z-index: 5;
+                display: none;
+                pointer-events: none;
+                padding: 8px 12px;
+                border-radius: 8px;
+                background: rgba(13, 17, 23, 0.92);
+                border: 1.5px solid #58a6ff;
+                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+                font-size: 0.82rem;
+                line-height: 1.5;
+                color: #e6edf3;
+                max-width: calc(100% - 24px);
+                font-variant-numeric: tabular-nums;
+            }}
+            .range-float-card .rf-title {{
+                font-weight: 700;
+                margin-bottom: 2px;
+                white-space: nowrap;
+            }}
+            .range-float-card .rf-row {{
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }}
  
             a {{ text-decoration: none; }}
 
@@ -869,6 +991,12 @@ def generate_html(data):
                 .card {{
                     padding: 20px 16px;
                 }}
+                .composite-card {{
+                    padding: 16px;
+                }}
+                .history-chart-container {{
+                    height: 300px;
+                }}
             }}
         </style>
 
@@ -908,6 +1036,22 @@ def generate_html(data):
     
     # 將導航列插入 header 之後 (Insert nav_html after header)
     html_content += nav_html
+
+    # ==========================================
+    # 美股三大指數歷史趨勢（置於榮景期指標之前，仿造 combined.py 卡片）
+    # ==========================================
+    if market_indices and market_indices.get("datasets"):
+        html_content += """
+            <div class="composite-card">
+                <h2 class="composite-card-title">美股三大指數歷史趨勢 (US Major Indices History)</h2>
+                <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
+                    過去 18 個月 S&amp;P 500 (SPY)、Nasdaq 100 (QQQ) 與道瓊工業指數 (DIA) 的動態變化（圖表上拖曳可量測區間）
+                </div>
+                <div class="history-chart-container">
+                    <canvas id="market_indices_chart" role="img" aria-label="美股三大指數歷史趨勢圖"></canvas>
+                </div>
+            </div>
+        """
 
     for cat in CATEGORIES:
         items = grouped[cat]
@@ -1049,9 +1193,212 @@ def generate_html(data):
 
                 // Chart configuration and rendering
                 const chartConfigs = """ + _safe_json_for_script(charts_config_json) + """;
+                const marketIndicesData = """ + _safe_json_for_script(market_indices) + """;
                 
                 Chart.defaults.color = '#8b949e';
                 Chart.defaults.font.family = "'Inter', sans-serif";
+
+                // 渲染美股三大指數歷史趨勢圖（仿造 combined.py 市場情緒與信用風險歷史趨勢，含拖曳區間量測）
+                const marketIndicesCtx = document.getElementById('market_indices_chart');
+                if (marketIndicesCtx && marketIndicesData && Array.isArray(marketIndicesData.datasets)) {
+                    const fmtSign = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
+                    const getValidBounds = (arr, lo, hi) => {
+                        let a = -1, b = -1;
+                        for (let i = lo; i <= hi; i++) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { a = i; break; }
+                        for (let i = hi; i >= lo; i--) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { b = i; break; }
+                        return (a !== -1 && b !== -1) ? { a, b, v0: Number(arr[a]), v1: Number(arr[b]) } : null;
+                    };
+                    const calcDays = (d1, d2) => {
+                        const p1 = String(d1 || '').split('-').map(Number);
+                        const p2 = String(d2 || '').split('-').map(Number);
+                        if (p1.length !== 3 || p2.length !== 3) return null;
+                        const t1 = Date.UTC(p1[0], p1[1] - 1, p1[2]), t2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
+                        return (Number.isFinite(t1) && Number.isFinite(t2)) ? Math.max(0, Math.round((t2 - t1) / 86400000)) : null;
+                    };
+
+                    // 圖內浮動卡片 + 漲跌變色選取帶（與 combined.py 相同互動體驗）
+                    const cardEl = document.createElement('div');
+                    cardEl.className = 'range-float-card';
+                    if (marketIndicesCtx.parentNode) marketIndicesCtx.parentNode.appendChild(cardEl);
+
+                    const st = { chart: null, down: false, drag: false, active: false, downX: 0, p0: 0, i0: 0, i1: 0 };
+                    const clearRange = () => {
+                        st.down = st.drag = st.active = false;
+                        cardEl.style.display = 'none';
+                        if (st.chart) st.chart.draw();
+                    };
+                    const getIdx = (clientX) => {
+                        const c = st.chart, a = c && c.chartArea, x = c && c.scales && c.scales.x;
+                        if (!a || !x) return null;
+                        const relX = clientX - marketIndicesCtx.getBoundingClientRect().left;
+                        const idx = Math.round(Number(x.getValueForPixel(Math.max(a.left, Math.min(a.right, relX)))));
+                        return Number.isFinite(idx) ? Math.max(0, Math.min(c.data.labels.length - 1, idx)) : null;
+                    };
+                    const inArea = (clientX, clientY) => {
+                        const a = st.chart && st.chart.chartArea;
+                        if (!a) return false;
+                        const r = marketIndicesCtx.getBoundingClientRect();
+                        const x = clientX - r.left, y = clientY - r.top;
+                        return x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
+                    };
+
+                    const rangePlugin = {
+                        id: 'rangeMeasureFloat',
+                        afterDatasetsDraw: (chart) => {
+                            if (!st.active) { cardEl.style.display = 'none'; return; }
+                            const xScale = chart.scales.x, area = chart.chartArea;
+                            const lo = Math.min(st.i0, st.i1), hi = Math.max(st.i0, st.i1);
+                            const x1 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(lo)));
+                            const x2 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(hi)));
+
+                            const rows = [];
+                            let primaryDiff = 0, primaryFound = false;
+                            chart.data.datasets.forEach((ds, idx) => {
+                                if (!chart.isDatasetVisible(idx)) return;
+                                const bnd = getValidBounds(ds.data, lo, hi);
+                                if (!bnd) return;
+                                const diff = bnd.v1 - bnd.v0;
+                                const isSP = /S&P\\s*500/i.test(String(ds.label || ''));
+                                if (isSP || !primaryFound) { primaryDiff = diff; primaryFound = true; }
+                                const deltaStr = Math.abs(bnd.v0) > 1e-9
+                                    ? fmtSign((diff / Math.abs(bnd.v0)) * 100, 2) + '%'
+                                    : fmtSign(diff, 2);
+                                rows.push({
+                                    name: ds.label,
+                                    deltaStr,
+                                    rangeStr: bnd.v0.toFixed(2) + ' → ' + bnd.v1.toFixed(2),
+                                    color: diff > 1e-9 ? '#3fb950' : (diff < -1e-9 ? '#f85149' : '#c9d1d9')
+                                });
+                            });
+
+                            const theme = primaryDiff > 1e-9
+                                ? { stroke: '#3fb950', fill: 'rgba(63, 185, 80, 0.14)' }
+                                : (primaryDiff < -1e-9
+                                    ? { stroke: '#f85149', fill: 'rgba(248, 81, 73, 0.14)' }
+                                    : { stroke: '#58a6ff', fill: 'rgba(88, 166, 255, 0.14)' });
+
+                            const ctx = chart.ctx;
+                            ctx.save();
+                            ctx.fillStyle = theme.fill;
+                            ctx.fillRect(Math.min(x1, x2), area.top, Math.max(1, Math.abs(x2 - x1)), area.bottom - area.top);
+                            ctx.strokeStyle = theme.stroke;
+                            ctx.lineWidth = 1.5;
+                            ctx.setLineDash([4, 4]);
+                            [x1, x2].forEach(px => { ctx.beginPath(); ctx.moveTo(px, area.top); ctx.lineTo(px, area.bottom); ctx.stroke(); });
+                            ctx.restore();
+
+                            const d1 = chart.data.labels[lo] || '', d2 = chart.data.labels[hi] || '';
+                            const days = calcDays(d1, d2);
+                            const dur = days === null ? '' : (days >= 14 ? '（' + Math.round(days / 7) + ' 週 · ' + days + ' 天）' : '（' + days + ' 天）');
+                            cardEl.textContent = '';
+                            cardEl.style.borderColor = theme.stroke;
+
+                            const titleEl = document.createElement('div');
+                            titleEl.className = 'rf-title';
+                            titleEl.textContent = d1 + ' → ' + d2 + dur;
+                            cardEl.appendChild(titleEl);
+
+                            rows.forEach(r => {
+                                const rowEl = document.createElement('div');
+                                rowEl.className = 'rf-row';
+                                rowEl.style.color = r.color;
+                                rowEl.textContent = r.name + ': ' + r.deltaStr + '（' + r.rangeStr + '）';
+                                cardEl.appendChild(rowEl);
+                            });
+
+                            cardEl.style.display = 'block';
+                            const cardW = cardEl.offsetWidth || 220;
+                            const leftPx = Math.max(area.left + 6, Math.min(area.right - cardW - 6, (x1 + x2) / 2 - cardW / 2));
+                            cardEl.style.left = leftPx + 'px';
+                            cardEl.style.top = (area.top + 8) + 'px';
+                        }
+                    };
+
+                    const marketIndicesChart = new Chart(marketIndicesCtx, {
+                        type: 'line',
+                        plugins: [rangePlugin],
+                        data: {
+                            labels: marketIndicesData.labels,
+                            datasets: marketIndicesData.datasets.map(ds => ({
+                                label: ds.label,
+                                data: ds.data,
+                                borderColor: ds.borderColor,
+                                yAxisID: ds.yAxisID,
+                                borderWidth: 2,
+                                pointRadius: 0,
+                                pointHoverRadius: 5,
+                                tension: 0.2,
+                                spanGaps: true
+                            }))
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            plugins: {
+                                legend: { labels: { color: '#c9d1d9' } },
+                                tooltip: {
+                                    backgroundColor: 'rgba(22, 27, 34, 0.9)',
+                                    bodyColor: '#c9d1d9',
+                                    callbacks: {
+                                        label: function(context) {
+                                            const val = context.parsed.y;
+                                            if (val === null || Number.isNaN(val)) return context.dataset.label + ': N/A';
+                                            return context.dataset.label + ': ' + val.toFixed(2);
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
+                                y: {
+                                    type: 'linear', position: 'left',
+                                    title: { display: true, text: 'S&P 500 (SPY)', color: '#58a6ff' },
+                                    ticks: { color: '#58a6ff' },
+                                    grid: { color: '#30363d' }
+                                },
+                                y2: {
+                                    type: 'linear', position: 'right',
+                                    title: { display: true, text: 'Nasdaq 100 (QQQ)', color: '#a371f7' },
+                                    ticks: { color: '#a371f7' },
+                                    grid: { display: false }
+                                },
+                                y3: {
+                                    type: 'linear', position: 'right',
+                                    title: { display: true, text: '道瓊工業 (DIA)', color: '#3fb950' },
+                                    ticks: { color: '#3fb950' },
+                                    grid: { display: false }
+                                }
+                            }
+                        }
+                    });
+
+                    st.chart = marketIndicesChart;
+                    marketIndicesCtx.addEventListener('pointerdown', (e) => {
+                        if ((e.pointerType === 'mouse' && e.button !== 0) || !inArea(e.clientX, e.clientY)) return;
+                        const idx = getIdx(e.clientX);
+                        if (idx === null) return;
+                        st.down = true; st.drag = false; st.downX = e.clientX; st.p0 = idx;
+                        try { marketIndicesCtx.setPointerCapture(e.pointerId); } catch (_) {}
+                    });
+                    marketIndicesCtx.addEventListener('pointermove', (e) => {
+                        if (!st.down) return;
+                        if (!st.drag && Math.abs(e.clientX - st.downX) > 4) { st.drag = true; st.active = true; st.i0 = st.p0; }
+                        if (!st.drag) return;
+                        const idx = getIdx(e.clientX);
+                        if (idx !== null) { st.i1 = idx; marketIndicesChart.draw(); }
+                    });
+                    const endDrag = (e) => {
+                        if (!st.down) return;
+                        const wasDrag = st.drag;
+                        st.down = st.drag = false;
+                        try { marketIndicesCtx.releasePointerCapture(e.pointerId); } catch (_) {}
+                        if ((!wasDrag && st.active && inArea(e.clientX, e.clientY)) || (wasDrag && st.i0 === st.i1)) clearRange();
+                    };
+                    marketIndicesCtx.addEventListener('pointerup', endDrag);
+                    marketIndicesCtx.addEventListener('pointercancel', endDrag);
+                    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') clearRange(); });
+                }
 
                 const configById = new Map();
                 chartConfigs.forEach(conf => configById.set(conf.id, conf));
@@ -1420,6 +1767,7 @@ if __name__ == "__main__":
         
     print("Generating HTML dashboards...")
     ui_data = get_data_for_ui()
-    generate_html(ui_data)
+    market_indices = get_market_index_data()
+    generate_html(ui_data, market_indices)
     generate_ai_html(ui_data)
     print("Generation complete!")
