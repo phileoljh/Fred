@@ -539,14 +539,24 @@ def generate_html(data):
                 display: flex;
                 justify-content: space-between;
                 align-items: flex-start;
+                gap: 10px;
                 margin-bottom: 12px;
             }}
  
             .card-title-container {{
                 flex: 1;
+                min-width: 0;
                 display: flex;
                 flex-direction: column;
                 gap: 2px;
+            }}
+
+            .card-badges {{
+                display: flex;
+                flex-direction: column;
+                align-items: flex-end;
+                gap: 5px;
+                flex-shrink: 0;
             }}
  
             .card-title-zh {{
@@ -598,6 +608,10 @@ def generate_html(data):
                 font-variant-numeric: tabular-nums;
             }}
 
+            .card-date svg {{
+                flex-shrink: 0;
+            }}
+
             .baseline-badge {{
                 font-size: 0.75rem;
                 color: var(--text-muted);
@@ -617,7 +631,6 @@ def generate_html(data):
                 color: var(--accent);
                 font-weight: 600;
                 white-space: nowrap;
-                margin-left: 10px;
             }}
  
             .badge-new-1d {{
@@ -629,7 +642,6 @@ def generate_html(data):
                 color: white;
                 font-weight: 800;
                 white-space: nowrap;
-                margin-left: 10px;
                 box-shadow: 0 0 12px rgba(255, 69, 0, 0.65);
             }}
             .badge-new-3d {{
@@ -641,7 +653,6 @@ def generate_html(data):
                 color: white;
                 font-weight: 700;
                 white-space: nowrap;
-                margin-left: 10px;
                 box-shadow: 0 0 10px rgba(248, 81, 73, 0.45);
             }}
             .badge-new-7d {{
@@ -653,7 +664,6 @@ def generate_html(data):
                 color: white;
                 font-weight: 700;
                 white-space: nowrap;
-                margin-left: 10px;
                 box-shadow: 0 0 8px rgba(31, 111, 235, 0.35);
             }}
 
@@ -994,7 +1004,10 @@ def generate_html(data):
                         <div class="card-title-zh">{safe_name_zh}</div>
                         <div class="card-title-en">{safe_name_en}</div>
                     </div>
-                    <div class="badge">{safe_id}</div>
+                    <div class="card-badges">
+                        <div class="badge">{safe_id}</div>
+                        { item.get('new_badge_html', '') }
+                    </div>
                 </div>
                 <div class="card-value-container">
                     <div class="card-value" style="{val_color}">{safe_disp_val}</div>
@@ -1002,7 +1015,6 @@ def generate_html(data):
                         <div class="card-date">
                             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
                             {safe_date}
-                            { item.get('new_badge_html', '') }
                         </div>
                         {baseline_html}
                     </div>
