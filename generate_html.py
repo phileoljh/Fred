@@ -544,9 +544,19 @@ def generate_html(data):
             }}
  
             .card-value {{
-                font-size: 2.3rem;
+                font-size: 1.75rem;
                 font-weight: 700;
+                line-height: 1.2;
                 color: #fff;
+                white-space: nowrap;
+                flex-shrink: 0;
+            }}
+
+            .card-meta-col {{
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                min-width: 0;
             }}
             
             .card-date {{
@@ -555,6 +565,16 @@ def generate_html(data):
                 display: flex;
                 align-items: center;
                 gap: 5px;
+                white-space: nowrap;
+            }}
+
+            .baseline-badge {{
+                font-size: 0.75rem;
+                color: var(--text-muted);
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 4px 6px;
             }}
             
             .badge {{
@@ -882,21 +902,30 @@ def generate_html(data):
                         safe_th_label = html.escape(str(th.get('label', '0 軸')), quote=True)
                         safe_th_color = html.escape(str(th.get('badge_color', '#f85149')), quote=True)
                         threshold_badges.append(
-                            f'<span style="display:inline-flex; align-items:center; gap:3px;">'
+                            f'<span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">'
                             f'<span aria-hidden="true" style="color:{safe_th_color}; font-weight:600;">━</span> {safe_th_label}'
                             f'</span>'
                         )
                     thresholds_html = ''.join(threshold_badges) if threshold_badges else '<span aria-hidden="true" style="color:#f85149; font-weight:600;">━</span> 0 軸'
                     baseline_html = (
-                        f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">'
+                        f'<div class="baseline-badge">'
                         f'{thresholds_html}'
                         f'<span aria-hidden="true" style="opacity:0.4;">｜</span>'
+                        f'<span style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">'
                         f'<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>'
                         f'18月均 {safe_base_disp}'
+                        f'</span>'
                         f'</div>'
                     )
                 else:
-                    baseline_html = f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; align-items: center; gap: 4px;"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>{baseline_label} {safe_base_disp}</div>'
+                    baseline_html = (
+                        f'<div class="baseline-badge">'
+                        f'<span style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">'
+                        f'<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>'
+                        f'{baseline_label} {safe_base_disp}'
+                        f'</span>'
+                        f'</div>'
+                    )
 
             safe_name_zh = html.escape(str(item['name_zh']), quote=True)
             safe_name_en = html.escape(str(item['name_en']), quote=True)
@@ -922,7 +951,7 @@ def generate_html(data):
                 </div>
                 <div class="card-value-container">
                     <div class="card-value" style="{val_color}">{safe_disp_val}</div>
-                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <div class="card-meta-col">
                         <div class="card-date">
                             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
                             {safe_date}
