@@ -369,7 +369,7 @@ def get_data_for_ui():
 MARKET_INDEX_SPECS = [
     {"id": "SP500",     "label": "S&P 500 (SPY)",    "color": "#58a6ff", "yAxisID": "y"},
     {"id": "NASDAQ100", "label": "Nasdaq 100 (QQQ)", "color": "#a371f7", "yAxisID": "y2"},
-    {"id": "DJIA",      "label": "道瓊工業 (DIA)",    "color": "#3fb950", "yAxisID": "y3"},
+    {"id": "DJIA",      "label": "道瓊工業 (DIA)",    "color": "#3fb950", "yAxisID": "y3", "hidden": True},
 ]
 
 
@@ -416,6 +416,7 @@ def get_market_index_data():
             "data": [date_map.get(dt) for dt in sorted_dates],
             "borderColor": spec["color"],
             "yAxisID": spec["yAxisID"],
+            "hidden": bool(spec.get("hidden", False)),
         })
 
     if not datasets:
@@ -1324,6 +1325,7 @@ def generate_html(data, market_indices=None):
                                 data: ds.data,
                                 borderColor: ds.borderColor,
                                 yAxisID: ds.yAxisID,
+                                hidden: Boolean(ds.hidden),
                                 borderWidth: 2,
                                 pointRadius: 0,
                                 pointHoverRadius: 5,
@@ -1365,6 +1367,7 @@ def generate_html(data, market_indices=None):
                                 },
                                 y3: {
                                     type: 'linear', position: 'right',
+                                    display: 'auto',
                                     title: { display: true, text: '道瓊工業 (DIA)', color: '#3fb950' },
                                     ticks: { color: '#3fb950' },
                                     grid: { display: false }
