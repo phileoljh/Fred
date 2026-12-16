@@ -211,7 +211,7 @@ def get_data_for_ui():
         
         # 統一管理三種基準線模式：
         #   "zero" → 只顯示 0 軸紅實線（取代均線）
-        #   "dual" → 同時顯示 18 月均線（灰虛線）+ 紅色門檻實線（預設 0 軸，可自訂數值與標籤）
+        #   "dual" → 同時顯示 18 月均線（灰虛線）+ 單條或多條門檻實線（預設 0 軸，可自訂數值、顏色與標籤）
         #   "avg"  → 只顯示 18 月均線（其餘所有指標預設值）
         BASELINE_MODE_MAP = {
             "SOFR_IORB_SPREAD": "zero",
@@ -219,15 +219,52 @@ def get_data_for_ui():
             "T10Y3M":           "dual",
             "WEI":              "dual",
             "SAHMREALTIME":     "dual",
+            "VIXCLS":           "dual",
+            "BAMLC0A4CBBB":     "dual",
+            "BAMLH0A0HYM2":     "dual",
+            "BAMLH0A3HYC":      "dual",
+            "ICSA":             "dual",
+            "FEAR_GREED_INDEX": "dual",
         }
-        # dual 模式之自訂紅色門檻線設定（未列於此表者預設為 0 軸）
+        RED_LINE_COLOR = "rgba(248, 81, 73, 0.7)"
+        RED_BADGE_COLOR = "#f85149"
+        GREEN_LINE_COLOR = "rgba(63, 185, 80, 0.7)"
+        GREEN_BADGE_COLOR = "#3fb950"
+        DEFAULT_DUAL_THRESHOLDS = [
+            {"value": 0.0, "label": "0 軸", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+        ]
+        # dual 模式之自訂門檻線設定（支援單條或多條門檻線；未列於此表者預設為 0 軸）
         DUAL_THRESHOLD_MAP = {
-            "SAHMREALTIME": {"value": 0.5, "label": "0.5 門檻"},
+            "SAHMREALTIME": [
+                {"value": 0.5, "label": "0.5 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+            ],
+            "VIXCLS": [
+                {"value": 20.0, "label": "20 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+            ],
+            "BAMLC0A4CBBB": [
+                {"value": 2.0, "label": "2% 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+            ],
+            "BAMLH0A0HYM2": [
+                {"value": 5.0, "label": "5% 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+            ],
+            "BAMLH0A3HYC": [
+                {"value": 10.0, "label": "10% 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+            ],
+            "ICSA": [
+                {"value": 300.0, "label": "300K 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+            ],
+            "FEAR_GREED_INDEX": [
+                {"value": 75.0, "label": "75", "color": GREEN_LINE_COLOR, "badge_color": GREEN_BADGE_COLOR},
+                {"value": 25.0, "label": "25", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR},
+            ],
         }
         baseline_mode = BASELINE_MODE_MAP.get(item['id'], "avg")
-        threshold_cfg = DUAL_THRESHOLD_MAP.get(item['id'], {"value": 0.0, "label": "0 軸"})
-        threshold_val = float(threshold_cfg["value"])
-        threshold_label = threshold_cfg["label"]
+        thresholds = (
+            DUAL_THRESHOLD_MAP.get(item['id'], DEFAULT_DUAL_THRESHOLDS)
+            if baseline_mode == "dual"
+            else []
+        )
+        primary_threshold_val = float(thresholds[0]["value"]) if thresholds else 0.0
         
         # Calculate baseline (0-axis or 18-mo avg)
         baseline_val = None
@@ -239,7 +276,7 @@ def get_data_for_ui():
         
         # dual 模式才需要額外的門檻基準線資料陣列（zero / avg 模式維持空陣列）
         history_zero_baseline = (
-            [{'x': h['x'], 'y': threshold_val} for h in history]
+            [{'x': h['x'], 'y': primary_threshold_val} for h in history]
             if baseline_mode == "dual" and history
             else []
         )
@@ -318,8 +355,7 @@ def get_data_for_ui():
             'history_baseline': history_baseline,
             'history_zero_baseline': history_zero_baseline,
             'baseline_mode': baseline_mode,
-            'threshold_val': threshold_val,
-            'threshold_label': threshold_label,
+            'thresholds': thresholds,
             'baseline_val': baseline_val,
             'baseline_display_val': baseline_display,
             'chart_id': f"chart_{idx}_{item['id'].replace('-', '_')}"
@@ -825,7 +861,10 @@ def generate_html(data):
                     "data": item['history'],
                     "baseline_val": item.get('baseline_val'),
                     "baseline_mode": item.get('baseline_mode', 'avg'),
-                    "threshold_val": item.get('threshold_val', 0.0),
+                    "thresholds": [
+                        {"value": float(th["value"]), "color": th["color"]}
+                        for th in item.get('thresholds', [])
+                    ],
                     "is_negative": (item['id'] == 'SAHMREALTIME' and item.get('raw_val') is not None and item['raw_val'] >= 0.5),
                     "fmt": item.get('format', '{value}'),
                     "decimals": item.get('decimals', 2)
@@ -837,11 +876,20 @@ def generate_html(data):
                 is_zero = item['baseline_display_val'].startswith("0.00") or item['baseline_display_val'] == "0.00%"
                 baseline_label = "0 軸" if is_zero else "18月平均"
                 if item.get('baseline_mode') == 'dual':
-                    # dual 模式同時顯示紅色門檻線標籤（如 0 軸、0.5 門檻）與 18 月平均標籤
-                    safe_threshold_label = html.escape(item.get('threshold_label', '0 軸'), quote=True)
+                    # dual 模式同時顯示單條或多條門檻線標籤與 18 月平均標籤
+                    threshold_badges = []
+                    for th in item.get('thresholds', []):
+                        safe_th_label = html.escape(str(th.get('label', '0 軸')), quote=True)
+                        safe_th_color = html.escape(str(th.get('badge_color', '#f85149')), quote=True)
+                        threshold_badges.append(
+                            f'<span style="display:inline-flex; align-items:center; gap:3px;">'
+                            f'<span aria-hidden="true" style="color:{safe_th_color}; font-weight:600;">━</span> {safe_th_label}'
+                            f'</span>'
+                        )
+                    thresholds_html = ''.join(threshold_badges) if threshold_badges else '<span aria-hidden="true" style="color:#f85149; font-weight:600;">━</span> 0 軸'
                     baseline_html = (
-                        f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; align-items: center; gap: 6px;">'
-                        f'<span aria-hidden="true" style="color:#f85149; font-weight:600;">━</span> {safe_threshold_label}'
+                        f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">'
+                        f'{thresholds_html}'
                         f'<span aria-hidden="true" style="opacity:0.4;">｜</span>'
                         f'<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>'
                         f'18月均 {safe_base_disp}'
@@ -972,21 +1020,26 @@ def generate_html(data):
                         }
                     ];
                     
-                    // Dataset 1（選用）：dual 模式才額外顯示紅色門檻實線（預設 0 軸，如薩姆規則為 0.5）
+                    // Dataset 1+（選用）：dual 模式依序繪製單條或多條門檻實線（預設 0 軸，支援自訂數值與顏色）
                     if (conf.baseline_mode === 'dual') {
-                        const parsedThreshold = Number(conf.threshold_val);
-                        const thresholdVal = Number.isFinite(parsedThreshold) ? parsedThreshold : 0;
-                        const thresholdValues = new Array(labels.length).fill(thresholdVal);
-                        datasets.push({
-                            data: thresholdValues,
-                            borderColor: 'rgba(248, 81, 73, 0.7)',
-                            borderWidth: 1.5,
-                            borderDash: [],
-                            pointRadius: 0,
-                            pointHoverRadius: 0,
-                            fill: false,
-                            tension: 0,
-                            tooltip: { callbacks: { label: function() { return null; } } }
+                        const thresholds = Array.isArray(conf.thresholds) && conf.thresholds.length > 0
+                            ? conf.thresholds
+                            : [{ value: 0, color: 'rgba(248, 81, 73, 0.7)' }];
+                        thresholds.forEach(th => {
+                            const parsedThreshold = Number(th.value);
+                            if (!Number.isFinite(parsedThreshold)) return;
+                            const thresholdValues = new Array(labels.length).fill(parsedThreshold);
+                            datasets.push({
+                                data: thresholdValues,
+                                borderColor: th.color || 'rgba(248, 81, 73, 0.7)',
+                                borderWidth: 1.5,
+                                borderDash: [],
+                                pointRadius: 0,
+                                pointHoverRadius: 0,
+                                fill: false,
+                                tension: 0,
+                                tooltip: { callbacks: { label: function() { return null; } } }
+                            });
                         });
                     }
                     
