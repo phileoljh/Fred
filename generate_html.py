@@ -211,15 +211,23 @@ def get_data_for_ui():
         
         # 統一管理三種基準線模式：
         #   "zero" → 只顯示 0 軸紅實線（取代均線）
-        #   "dual" → 同時顯示 18 月均線（灰虛線）+ 0 軸（紅實線）
+        #   "dual" → 同時顯示 18 月均線（灰虛線）+ 紅色門檻實線（預設 0 軸，可自訂數值與標籤）
         #   "avg"  → 只顯示 18 月均線（其餘所有指標預設值）
         BASELINE_MODE_MAP = {
             "SOFR_IORB_SPREAD": "zero",
             "T10Y2Y":           "dual",
             "T10Y3M":           "dual",
             "WEI":              "dual",
+            "SAHMREALTIME":     "dual",
+        }
+        # dual 模式之自訂紅色門檻線設定（未列於此表者預設為 0 軸）
+        DUAL_THRESHOLD_MAP = {
+            "SAHMREALTIME": {"value": 0.5, "label": "0.5 門檻"},
         }
         baseline_mode = BASELINE_MODE_MAP.get(item['id'], "avg")
+        threshold_cfg = DUAL_THRESHOLD_MAP.get(item['id'], {"value": 0.0, "label": "0 軸"})
+        threshold_val = float(threshold_cfg["value"])
+        threshold_label = threshold_cfg["label"]
         
         # Calculate baseline (0-axis or 18-mo avg)
         baseline_val = None
@@ -229,9 +237,9 @@ def get_data_for_ui():
                 
         history_baseline = [{'x': h['x'], 'y': baseline_val} for h in history] if baseline_val is not None else []
         
-        # dual 模式才需要額外的 0 軸資料陣列（zero / avg 模式維持空陣列）
+        # dual 模式才需要額外的門檻基準線資料陣列（zero / avg 模式維持空陣列）
         history_zero_baseline = (
-            [{'x': h['x'], 'y': 0.0} for h in history]
+            [{'x': h['x'], 'y': threshold_val} for h in history]
             if baseline_mode == "dual" and history
             else []
         )
@@ -310,6 +318,8 @@ def get_data_for_ui():
             'history_baseline': history_baseline,
             'history_zero_baseline': history_zero_baseline,
             'baseline_mode': baseline_mode,
+            'threshold_val': threshold_val,
+            'threshold_label': threshold_label,
             'baseline_val': baseline_val,
             'baseline_display_val': baseline_display,
             'chart_id': f"chart_{idx}_{item['id'].replace('-', '_')}"
@@ -815,7 +825,8 @@ def generate_html(data):
                     "data": item['history'],
                     "baseline_val": item.get('baseline_val'),
                     "baseline_mode": item.get('baseline_mode', 'avg'),
-                    "is_negative": (item['id'] == 'SAHMREALTIME' and item['raw_val'] >= 0.5),
+                    "threshold_val": item.get('threshold_val', 0.0),
+                    "is_negative": (item['id'] == 'SAHMREALTIME' and item.get('raw_val') is not None and item['raw_val'] >= 0.5),
                     "fmt": item.get('format', '{value}'),
                     "decimals": item.get('decimals', 2)
                 })
@@ -826,10 +837,11 @@ def generate_html(data):
                 is_zero = item['baseline_display_val'].startswith("0.00") or item['baseline_display_val'] == "0.00%"
                 baseline_label = "0 軸" if is_zero else "18月平均"
                 if item.get('baseline_mode') == 'dual':
-                    # T10Y2Y / T10Y3M 同時顯示 0 軸與 18 月平均標籤
+                    # dual 模式同時顯示紅色門檻線標籤（如 0 軸、0.5 門檻）與 18 月平均標籤
+                    safe_threshold_label = html.escape(item.get('threshold_label', '0 軸'), quote=True)
                     baseline_html = (
                         f'<div class="baseline-badge" style="font-size: 0.75rem; color: var(--text-muted); margin-left: auto; display: flex; align-items: center; gap: 6px;">'
-                        f'<span aria-hidden="true" style="color:#f85149; font-weight:600;">━</span> 0 軸'
+                        f'<span aria-hidden="true" style="color:#f85149; font-weight:600;">━</span> {safe_threshold_label}'
                         f'<span aria-hidden="true" style="opacity:0.4;">｜</span>'
                         f'<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"><line x1="2" y1="12" x2="22" y2="12"></line></svg>'
                         f'18月均 {safe_base_disp}'
@@ -960,11 +972,13 @@ def generate_html(data):
                         }
                     ];
                     
-                    // Dataset 1（選用）：dual 模式才額外顯示 0 軸紅實線
+                    // Dataset 1（選用）：dual 模式才額外顯示紅色門檻實線（預設 0 軸，如薩姆規則為 0.5）
                     if (conf.baseline_mode === 'dual') {
-                        const zeroValues = new Array(labels.length).fill(0);
+                        const parsedThreshold = Number(conf.threshold_val);
+                        const thresholdVal = Number.isFinite(parsedThreshold) ? parsedThreshold : 0;
+                        const thresholdValues = new Array(labels.length).fill(thresholdVal);
                         datasets.push({
-                            data: zeroValues,
+                            data: thresholdValues,
                             borderColor: 'rgba(248, 81, 73, 0.7)',
                             borderWidth: 1.5,
                             borderDash: [],
