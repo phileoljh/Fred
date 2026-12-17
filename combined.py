@@ -488,7 +488,7 @@ def get_fast_composite_index(as_of_date=None, cache=None):
 def get_history_indices(days=540):
     """
     生成過去 18 個月的歷史趨勢序列，拆分為兩組圖表資料集：
-    1. market_datasets：市場情緒與信用風險（S&P 500、貪婪指數、VIX 指標、CCC 級高收益債有效殖利率 BAMLH0A3HYCEY、見頂背離合成指標）
+    1. market_datasets：市場情緒（S&P 500、貪婪指數、VIX 指標）
     2. macro_datasets：自建經濟情緒模型（Macro Index 宏觀、Fast Index 快速、S&P 500）
     """
     cache = get_all_obs_cache()
@@ -501,14 +501,6 @@ def get_history_indices(days=540):
     sp500_values = []
     vix_values = []
     fear_greed_values = []
-    # 貪婪指數 5 日交易日移動平均（僅供見頂背離指標平滑去噪使用，不影響原始貪婪指數曲線）
-    FEAR_GREED_MA_DAYS = 5
-    fear_greed_ma_values = []
-    # 美國 CCC 級及以下高收益債有效殖利率 (ICE BofA CCC & Lower US High Yield Effective Yield, 單位: %)
-    ccc_yield_values = []
-    # BBB 與 HY 企業債信用利差 OAS (單位: %)，高於 18M 平均時單向往上疊加風險
-    bbb_oas_values = []
-    hy_oas_values = []
     
     curr = start_date
     while curr <= end_date:
@@ -530,71 +522,18 @@ def get_history_indices(days=540):
         vix_data = get_as_of_data(cache, 'VIXCLS', d_str, limit=1)
         vix_values.append(float(vix_data[0][1]) if vix_data else None)
         
-        # 獲取 貪婪指數 (Fear & Greed Index) 原始數值與 5 個交易日 MA
-        fg_rows = get_as_of_data(cache, 'FEAR_GREED_INDEX', d_str, limit=FEAR_GREED_MA_DAYS)
-        if fg_rows:
-            fear_greed_values.append(float(fg_rows[0][1]))
-            fear_greed_ma_values.append(sum(float(r[1]) for r in fg_rows) / len(fg_rows))
-        else:
-            fear_greed_values.append(None)
-            fear_greed_ma_values.append(None)
-        
-        # 獲取 CCC 級及以下高收益債有效殖利率 (CCC High Yield Effective Yield) 原始數值 (%)
-        ccc_data = get_as_of_data(cache, 'BAMLH0A3HYCEY', d_str, limit=1)
-        ccc_yield_values.append(float(ccc_data[0][1]) if ccc_data else None)
-
-        # 獲取 BBB 與 HY 企業債選擇權調整利差 (OAS, 單位: %)，僅於高於 18M 平均時單向往上疊加風險
-        bbb_oas_data = get_as_of_data(cache, 'BAMLC0A4CBBB', d_str, limit=1)
-        bbb_oas_values.append(float(bbb_oas_data[0][1]) if bbb_oas_data else None)
-
-        hy_oas_data = get_as_of_data(cache, 'BAMLH0A0HYM2', d_str, limit=1)
-        hy_oas_values.append(float(hy_oas_data[0][1]) if hy_oas_data else None)
+        # 獲取 貪婪指數 (Fear & Greed Index) 原始數值
+        fg_data = get_as_of_data(cache, 'FEAR_GREED_INDEX', d_str, limit=1)
+        fear_greed_values.append(float(fg_data[0][1]) if fg_data else None)
         
         curr += timedelta(days=1)
-
-    # 計算見頂背離合成指標（貪婪指數 MA5 + CCC 有效殖利率與 HY/BBB 利差單向正偏離平滑加速公式）：
-    # 1. 當 CCC 有效殖利率 <= 18M 平均時：D = BAMLH0A3HYCEY - 18M平均（與原版完全一致，保留低檔表現）。
-    # 2. 當 CCC 有效殖利率 >  18M 平均時（進入高點風險區）：
-    #    D = (BAMLH0A3HYCEY - 18M平均) + max(0, HY_OAS - 18M平均) + max(0, BBB_OAS - 18M平均)
-    # 3. 平滑加速懲罰（不設上限）：
-    #    - D <= 1.0%（正常波動緩衝帶）：線性 10 * D，於 +1.0% 處精準切齊 +10 分
-    #    - D > 1.0%（突破 +1.0% 警戒線後平滑加速）：10 * D + 1.5 * (D - 1.0)^2
-    def _calc_mean(series):
-        valid = [v for v in series if v is not None]
-        return (sum(valid) / len(valid)) if valid else None
-
-    ccc_yield_avg = _calc_mean(ccc_yield_values)
-    hy_oas_avg = _calc_mean(hy_oas_values)
-    bbb_oas_avg = _calc_mean(bbb_oas_values)
-
-    top_divergence_values = []
-    for fg_ma_val, ccc_val, hy_val, bbb_val in zip(
-        fear_greed_ma_values, ccc_yield_values, hy_oas_values, bbb_oas_values
-    ):
-        if fg_ma_val is not None and ccc_val is not None and ccc_yield_avg is not None:
-            diff = ccc_val - ccc_yield_avg
-            # 僅於 CCC 有效殖利率突破 18M 平均（高點風險區）時，才單向疊加 HY / BBB 正偏離
-            if ccc_val > ccc_yield_avg:
-                if hy_val is not None and hy_oas_avg is not None:
-                    diff += max(0.0, hy_val - hy_oas_avg)
-                if bbb_val is not None and bbb_oas_avg is not None:
-                    diff += max(0.0, bbb_val - bbb_oas_avg)
-
-            if diff <= 1.0:
-                credit_penalty = diff * 10.0
-            else:
-                credit_penalty = diff * 10.0 + 1.5 * ((diff - 1.0) ** 2)
-            top_divergence_values.append(round(fg_ma_val + credit_penalty, 2))
-        else:
-            top_divergence_values.append(None)
         
     return {
         'labels': dates,
         'market_datasets': [
             {'label': 'S&P 500 (左軸)', 'data': sp500_values, 'borderColor': '#d29922', 'yAxisID': 'y'},
-            {'label': '貪婪指數 (右軸1)', 'data': fear_greed_values, 'borderColor': '#f778ba', 'yAxisID': 'y2', 'hidden': True},
-            {'label': 'CCC級高收益債有效殖利率 (右軸2)', 'data': ccc_yield_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'unit': '%', 'hidden': True},
-            {'label': f'見頂背離指標：貪婪MA{FEAR_GREED_MA_DAYS}+CCC殖利率與HY/BBB利差 (右軸1)', 'data': top_divergence_values, 'borderColor': '#39c5cf', 'yAxisID': 'y2', 'alertThreshold': 75}
+            {'label': '貪婪指數 (右軸1)', 'data': fear_greed_values, 'borderColor': '#f778ba', 'yAxisID': 'y2', 'alertThreshold': 75, 'lowThreshold': 25},
+            {'label': 'VIX 指標 (右軸2)', 'data': vix_values, 'borderColor': '#a371f7', 'yAxisID': 'y3', 'hidden': True}
         ],
         'macro_datasets': [
             {'label': 'Macro Index (宏觀)', 'data': macro_scores, 'borderColor': '#58a6ff', 'yAxisID': 'y'},
@@ -927,12 +866,12 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
     if history_data:
         html_template += f"""
             <div class="composite-card">
-                <h2 class="card-title">市場情緒與信用風險歷史趨勢 (Market Sentiment &amp; Credit Risk History)</h2>
+                <h2 class="card-title">市場情緒歷史趨勢 (Market Sentiment History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
-                    過去 18 個月 S&amp;P 500、貪婪指數與 CCC 級高收益債有效殖利率的動態變化（見頂背離合成線採 CCC 有效殖利率＋HY / BBB 利差正偏離；圖表上拖曳可量測區間）
+                    過去 18 個月 S&amp;P 500、貪婪指數與 VIX 恐慌指數的動態變化（圖表上拖曳可量測區間）
                 </div>
                 <div class="chart-container history-chart-container" style="height: 400px;">
-                    <canvas id="market_sentiment_chart" role="img" aria-label="市場情緒與信用風險歷史趨勢圖"></canvas>
+                    <canvas id="market_sentiment_chart" role="img" aria-label="市場情緒歷史趨勢圖"></canvas>
                 </div>
             </div>
             <div class="composite-card">
@@ -976,8 +915,6 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 const fmtSign = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
                 const shortLabel = (s) => {
                     const raw = String(s || '');
-                    if (raw.includes('見頂背離指標')) return '見頂背離指標';
-                    if (raw.includes('CCC級高收益債有效殖利率')) return 'CCC 有效殖利率';
                     if (raw.includes('S&P 500')) return 'S&P 500';
                     return raw.replace(/\\s*\\([^)]*\\)\\s*/g, '').trim() || raw;
                 };
@@ -1137,7 +1074,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 }
                 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') rangeControllers.forEach(c => c.clear()); });
 
-                // 1. 渲染兩張歷史趨勢圖（市場情緒與信用風險 / 宏觀與快速經濟情緒）
+                // 1. 渲染兩張歷史趨勢圖（市場情緒 / 宏觀與快速經濟情緒）
                 (function() {
                     const historyData = """ + _safe_json_for_script(history_data, allow_nan=False) + """;
                     if (!historyData) return;
@@ -1172,7 +1109,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                         return newDs;
                     });
 
-                    // 圖表 1：市場情緒與信用風險（S&P 500 + 貪婪指數 + CCC 級有效殖利率 + 見頂背離）
+                    // 圖表 1：市場情緒（S&P 500 + 貪婪指數 + VIX 指標）
                     const y2ThresholdLines = {
                         id: 'y2ThresholdLines',
                         afterDatasetsDraw: function(chart) {
@@ -1247,17 +1184,16 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                                     y2: {
                                         type: 'linear', position: 'right',
                                         display: true,
-                                        title: { display: true, text: '貪婪指數 / 見頂背離', color: '#f778ba' },
+                                        title: { display: true, text: '貪婪指數', color: '#f778ba' },
                                         ticks: { color: '#f778ba' },
                                         grid: { display: false },
                                         suggestedMin: 0, suggestedMax: 100
                                     },
                                     y3: {
                                         type: 'linear', position: 'right',
-                                        title: { display: true, text: 'CCC級有效殖利率 (%)', color: '#a371f7' },
+                                        title: { display: true, text: 'VIX 指標', color: '#a371f7' },
                                         ticks: { color: '#a371f7' },
-                                        grid: { display: false },
-                                        suggestedMin: 6, suggestedMax: 20
+                                        grid: { display: false }
                                     }
                                 }
                             }
