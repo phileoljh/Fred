@@ -12,6 +12,13 @@ RESEND_API_URL = "https://api.resend.com/emails"
 REQUEST_TIMEOUT_SECONDS = 15
 DEFAULT_RESEND_FROM = "FRED Dashboard <onboarding@resend.dev>"
 
+# 台灣標準時間（UTC+8）：強制指定時區，避免雲端建置環境（預設 UTC）造成判斷偏差
+TW_TIMEZONE = timezone(timedelta(hours=8))
+
+# 允許寄信的台灣時間視窗（08:00 ~ 08:15，包含 08:15:00 ~ 08:15:59）
+EMAIL_WINDOW_START = (8, 0)
+EMAIL_WINDOW_END = (8, 15)
+
 # 預設佔位字串清單：若環境變數仍為範例範本值，視為未完成設定
 PLACEHOLDER_VALUES = {
     "re_your_resend_api_key_here",
@@ -80,6 +87,17 @@ def _load_email_config():
     return resend_api_key, resend_to, resend_from
 
 
+def _is_within_send_window(now_tw):
+    """
+    檢查當前台灣時間（UTC+8）是否落在允許寄信的時段內（08:00 ~ 08:15）。
+    以自午夜起算的總分鐘數比對，確保跨小時設定不易出錯，且包含 08:15 整分。
+    """
+    current_minutes = now_tw.hour * 60 + now_tw.minute
+    start_minutes = EMAIL_WINDOW_START[0] * 60 + EMAIL_WINDOW_START[1]
+    end_minutes = EMAIL_WINDOW_END[0] * 60 + EMAIL_WINDOW_END[1]
+    return start_minutes <= current_minutes <= end_minutes
+
+
 def _is_email_config_ready(api_key, to_addr):
     """
     第一層軟失敗檢查：確認 Resend API Key 與收件者信箱是否齊備且非預設佔位字串。
@@ -133,12 +151,25 @@ def _html_to_markdown(html_content):
     return "\n".join(lines)
 
 
-def send_daily_email():
+def send_daily_email(force=False):
     """
     讀取 ai_view.html 並透過 Resend HTTP API 寄出包含純文字與 HTML 雙格式的信件。
-    內建三層軟失敗（Soft-Fail）保護：任何條件不符或 API 異常皆僅輸出提示並回傳 False，
+    內建時段保護（僅於台灣時間 08:00 ~ 08:15 寄送，除非 force=True）與三層軟失敗（Soft-Fail）保護：
+    任何條件不符或 API 異常皆僅輸出提示並回傳 False，
     絕不拋出未處理例外，確保不影響網頁生成與 Cloudflare Pages 部署流程。
     """
+    now_tw = datetime.now(TW_TIMEZONE)
+
+    # 第零層保護：寄信時段檢查（強制使用台灣時間 UTC+8，避免非排程改版部署誤寄）
+    if not force and not _is_within_send_window(now_tw):
+        start_str = f"{EMAIL_WINDOW_START[0]:02d}:{EMAIL_WINDOW_START[1]:02d}"
+        end_str = f"{EMAIL_WINDOW_END[0]:02d}:{EMAIL_WINDOW_END[1]:02d}"
+        print(
+            f"[略過] 目前台灣時間為 {now_tw.strftime('%Y-%m-%d %H:%M:%S')}（UTC+8），"
+            f"不在允許寄信時段（{start_str} ~ {end_str}），本次僅更新網頁不寄信。"
+        )
+        return False
+
     api_key, recipient, sender = _load_email_config()
 
     # 第一層保護：環境變數完整性檢查
@@ -165,7 +196,6 @@ def send_daily_email():
 
     # 第三層保護：封裝雙格式 Payload 並透過 Resend HTTPS API 寄出（含逾時與全例外攔截）
     try:
-        now_tw = datetime.now(timezone(timedelta(hours=8)))
         subject = f"[FRED每日總經數據] {now_tw.strftime('%Y-%m-%d')}"
         plain_text = _html_to_markdown(html_content)
 
