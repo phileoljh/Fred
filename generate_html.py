@@ -24,9 +24,9 @@ CATEGORIES = [
     "衰退期指標 (Recession)",
     "復甦期指標 (Recovery)",
     "Labor Market",
+    "Credit Risk",
     "Production & Manufacturing",
     "Consumption & Sentiment",
-    "Credit Risk",
     "Credit Delinquency",
     "Rates & Spreads",
     "Monetary & Inflation",
@@ -1674,10 +1674,19 @@ def generate_ai_html(data):
     Generates a simplified, text/semantic-heavy HTML for LLM consumption.
     Ignores styling, JavaScript, or charts completely.
     """
-    grouped = {cat: [] for cat in CATEGORIES}
+    # 排除景氣循環複合分類，避免與各常規經濟分類的指標重複出現
+    excluded_categories = {
+        "榮景期指標 (Priority)",
+        "衰退期指標 (Recession)",
+        "復甦期指標 (Recovery)",
+    }
+    ai_categories = [cat for cat in CATEGORIES if cat not in excluded_categories]
+    grouped = {cat: [] for cat in ai_categories}
 
     for item in data:
         cat = item['category']
+        if cat in excluded_categories:
+            continue
         grouped.setdefault(cat, []).append(item)
 
     # 同時計算 UTC 與 GMT+8（台灣時間），避免 AI 依據無時區標記的時間戳誤判資料延遲
@@ -1685,7 +1694,8 @@ def generate_ai_html(data):
     now_tw = now_utc.astimezone(timezone(timedelta(hours=8)))
     valid_dates = [
         item['date'] for item in data
-        if item.get('date') and item['date'] != 'N/A'
+        if item.get('category') not in excluded_categories
+        and item.get('date') and item['date'] != 'N/A'
     ]
     latest_data_date = max(valid_dates) if valid_dates else 'N/A'
 
@@ -1726,7 +1736,7 @@ def generate_ai_html(data):
   </thead>
   <tbody>
 """
-    for cat in CATEGORIES:
+    for cat in ai_categories:
         items = grouped[cat]
         if not items:
             continue
