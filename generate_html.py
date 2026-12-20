@@ -217,6 +217,7 @@ def get_data_for_ui():
             "SOFR_IORB_SPREAD": "zero",
             "T10Y2Y":           "dual",
             "T10Y3M":           "dual",
+            "T10YIE":           "dual",
             "WEI":              "dual",
             "SAHMREALTIME":     "dual",
             "VIXCLS":           "dual",
@@ -230,16 +231,28 @@ def get_data_for_ui():
         RED_BADGE_COLOR = "#f85149"
         GREEN_LINE_COLOR = "rgba(63, 185, 80, 0.7)"
         GREEN_BADGE_COLOR = "#3fb950"
+        # 琥珀色（橘黃色）用於過熱／警戒等級之輔助門檻線，與紅色衰退／恐慌線區隔
+        AMBER_LINE_COLOR = "rgba(210, 153, 34, 0.75)"
+        AMBER_BADGE_COLOR = "#d29922"
         DEFAULT_DUAL_THRESHOLDS = [
             {"value": 0.0, "label": "0 軸", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
         ]
         # dual 模式之自訂門檻線設定（支援單條或多條門檻線；未列於此表者預設為 0 軸）
         DUAL_THRESHOLD_MAP = {
+            "WEI": [
+                {"value": 3.5, "label": "3.5% 過熱", "color": AMBER_LINE_COLOR, "badge_color": AMBER_BADGE_COLOR},
+                {"value": 0.0, "label": "0 軸", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR},
+            ],
+            "T10YIE": [
+                {"value": 2.5, "label": "2.5% 警戒", "color": AMBER_LINE_COLOR, "badge_color": AMBER_BADGE_COLOR},
+                {"value": 2.0, "label": "2.0% 目標", "color": GREEN_LINE_COLOR, "badge_color": GREEN_BADGE_COLOR},
+            ],
             "SAHMREALTIME": [
                 {"value": 0.5, "label": "0.5 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
             ],
             "VIXCLS": [
-                {"value": 20.0, "label": "20 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+                {"value": 20.0, "label": "20 警戒", "color": AMBER_LINE_COLOR, "badge_color": AMBER_BADGE_COLOR},
+                {"value": 30.0, "label": "30 恐慌", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR},
             ],
             "BAMLC0A4CBBB": [
                 {"value": 2.0, "label": "2% 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
@@ -251,7 +264,8 @@ def get_data_for_ui():
                 {"value": 10.0, "label": "10% 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
             ],
             "ICSA": [
-                {"value": 300.0, "label": "300K 門檻", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR}
+                {"value": 250.0, "label": "250K 警戒", "color": AMBER_LINE_COLOR, "badge_color": AMBER_BADGE_COLOR},
+                {"value": 300.0, "label": "300K 衰退", "color": RED_LINE_COLOR, "badge_color": RED_BADGE_COLOR},
             ],
             "FEAR_GREED_INDEX": [
                 {"value": 75.0, "label": "75", "color": GREEN_LINE_COLOR, "badge_color": GREEN_BADGE_COLOR},
