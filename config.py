@@ -98,6 +98,8 @@ INDICATORS = [
     {"id": "SLCEC1", "name": "州和地方政府消費支出 (State & Local Gov Consumption)", "freq": "Quarterly", "category": "GDP Output", "units": "pc1", "format": "{value}% YoY", "points": 4, "true_freq": "quarterly"},
     {"id": "DRBLACBS", "name": "商業貸款違約率 (Delinquency Rate: Business Loans)", "freq": "Quarterly", "category": "Credit Risk", "units": "lin", "format": "{value}%", "points": 4, "true_freq": "quarterly"},
     {"id": "DRCCLACBS", "name": "信用卡違約率 (Delinquency Rate: Credit Card Loans)", "freq": "Quarterly", "category": "Credit Risk", "units": "lin", "format": "{value}%", "points": 4, "true_freq": "quarterly"},
+    # DGS3：美國 3 年期公債殖利率（日頻），置於 Credit Risk 區塊最末格作為三大利差之無風險利率基礎，同時維持首排三大利差完整並列。
+    {"id": "DGS3", "name": "3年期美債殖利率 (3-Year Treasury Yield)", "freq": "Daily", "category": "Credit Risk", "units": "lin", "format": "{value}%", "points": 30, "true_freq": "daily", "decimals": 2},
     {"id": "IMPGS", "name": "商品與服務進口 (Imports of Goods & Services)", "freq": "Quarterly", "category": "GDP Output", "units": "pc1", "format": "{value}% YoY", "points": 4, "true_freq": "quarterly"},
 
     # Liquidity & Money Supply
@@ -307,6 +309,7 @@ FAST_MACRO_SCORE_MODEL = {
 # SRFTSYD: 常設回購操作利率 (Standing Repo Facility Rate)。聯準會短端貨幣市場的常備流動性後盾，為隔夜利率走廊天花板。
 # IORB: 準備金餘額利率。影響銀行拆款的關鍵利率下限。
 # SOFR: 擔保隔夜融資利率。市場上真實的短期無風險借貸成本。
+# DGS3: 3年期美國公債殖利率。貼近高收益債與 CCC 債券有效存續期間（約 3 年），作為信用利差之無風險利率基礎。
 # BAMLH0A0HYM2 / BAMLH0A3HYC / BAMLC0A4CBBB: 高收益債與各級企業債利差，衡量市場恐慌與企業違約風險的信用擴張程度，BBB級為觀察「墮落天使」的重要切入點。
 # T10YIE: 10年期平準通膨率，反映債券市場(TIPS)對未來十年平均通膨的市場預期。
 # VIXCLS: 恐慌指數，反映市場對未來 30 天 S&P 500 波動率的預期。

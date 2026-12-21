@@ -763,15 +763,17 @@
                             x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
                             y: {
                                 type: 'linear', position: 'left',
+                                display: 'auto',
                                 title: { display: true, text: 'S&P 500 (SPY)', color: '#58a6ff' },
                                 ticks: { color: '#58a6ff' },
-                                grid: { color: '#30363d' }
+                                grid: { display: false }
                             },
                             y2: {
-                                type: 'linear', position: 'right',
+                                type: 'linear', position: 'left',
+                                display: 'auto',
                                 title: { display: true, text: 'Nasdaq 100 (QQQ)', color: '#a371f7' },
                                 ticks: { color: '#a371f7' },
-                                grid: { display: false }
+                                grid: { color: '#30363d' }
                             },
                             y3: {
                                 type: 'linear', position: 'right',

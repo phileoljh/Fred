@@ -392,9 +392,9 @@ def get_data_for_ui():
     return ui_data
 
 
-# 美股四大指數（FRED 官方日線代碼，對應 SPY / QQQ / DIA / IWM替代）
+# 美股四大指數（FRED 官方日線代碼，對應 SPY / QQQ / DIA / IWM替代；預設顯示 QQQ 與 IWM替代）
 MARKET_INDEX_SPECS = [
-    {"id": "SP500",       "label": "S&P 500 (SPY)",       "color": "#58a6ff", "yAxisID": "y"},
+    {"id": "SP500",       "label": "S&P 500 (SPY)",       "color": "#58a6ff", "yAxisID": "y",  "hidden": True},
     {"id": "NASDAQ100",   "label": "Nasdaq 100 (QQQ)",    "color": "#a371f7", "yAxisID": "y2"},
     {"id": "DJIA",        "label": "道瓊工業 (DIA)",       "color": "#3fb950", "yAxisID": "y3", "hidden": True},
     {"id": "NASDAQNQUSS", "label": "美國小型股 (IWM替代)", "color": "#d29922", "yAxisID": "y4"},
