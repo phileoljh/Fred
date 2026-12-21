@@ -128,10 +128,12 @@ INDICATORS = [
     
     # Benchmarks (No Score - 歸類於 Market Benchmark，不在 index.html 顯示卡片，僅供大盤總覽與 combined.html 對照使用)
     {"id": "SP500", "name": "S&P 500 指數 (SP500)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
-    # NASDAQ100：那斯達克 100 指數（對應 QQQ），與 SP500、DJIA 組成美股三大指數走勢對比圖。
+    # NASDAQ100：那斯達克 100 指數（對應 QQQ），與 SP500、DJIA、NASDAQNQUSS 組成美股四大指數走勢對比圖。
     {"id": "NASDAQ100", "name": "那斯達克 100 指數 (NASDAQ100)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
-    # DJIA：道瓊工業平均指數（對應 DIA），與 SP500、NASDAQ100 組成美股三大指數走勢對比圖。
+    # DJIA：道瓊工業平均指數（對應 DIA），與 SP500、NASDAQ100、NASDAQNQUSS 組成美股四大指數走勢對比圖。
     {"id": "DJIA", "name": "道瓊工業指數 (DJIA)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
+    # NASDAQNQUSS：Nasdaq 美國小型股指數（作為 Russell 2000 / IWM 之 FRED 官方替代指標），與 SP500、NASDAQ100、DJIA 組成美股四大指數走勢對比圖。
+    {"id": "NASDAQNQUSS", "name": "美國小型股指數 (NASDAQ US Small Cap, IWM替代)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}", "points": 30, "true_freq": "daily", "decimals": 2},
     # BAMLH0A3HYCEY：ICE BofA 美國 CCC 級及以下高收益債有效殖利率 (Effective Yield)，比對信用壓力與股債見頂背離。
     {"id": "BAMLH0A3HYCEY", "name": "CCC級高收益債有效殖利率 (CCC High Yield Effective Yield)", "freq": "Daily", "category": "Market Benchmark", "units": "lin", "format": "{value}%", "points": 30, "true_freq": "daily", "decimals": 2},
 ]

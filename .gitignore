@@ -17,6 +17,7 @@ env/
 index.html
 ai_view.html
 *.html
+!templates/*.html
 
 # Environment variables
 .env

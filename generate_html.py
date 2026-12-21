@@ -16,6 +16,19 @@ def _safe_json_for_script(obj):
         .replace('&', '\\u0026')
     )
 
+
+TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
+
+
+def _render_template(template_name, context):
+    """從 templates/ 目錄讀取 HTML 範本並替換 {{KEY}} 佔位符，避免於 Python 中內嵌大量 HTML/CSS/JS。"""
+    template_path = os.path.join(TEMPLATES_DIR, template_name)
+    with open(template_path, 'r', encoding='utf-8') as f:
+        rendered = f.read()
+    for key, value in context.items():
+        rendered = rendered.replace(f"{{{{{key}}}}}", str(value))
+    return rendered
+
 # ==========================================
 # MODULE-LEVEL CONSTANTS (shared by all generators)
 # ==========================================
@@ -379,16 +392,17 @@ def get_data_for_ui():
     return ui_data
 
 
-# 美股三大指數（FRED 官方日線代碼，對應 SPY / QQQ / DIA）
+# 美股四大指數（FRED 官方日線代碼，對應 SPY / QQQ / DIA / IWM替代）
 MARKET_INDEX_SPECS = [
-    {"id": "SP500",     "label": "S&P 500 (SPY)",    "color": "#58a6ff", "yAxisID": "y"},
-    {"id": "NASDAQ100", "label": "Nasdaq 100 (QQQ)", "color": "#a371f7", "yAxisID": "y2"},
-    {"id": "DJIA",      "label": "道瓊工業 (DIA)",    "color": "#3fb950", "yAxisID": "y3", "hidden": True},
+    {"id": "SP500",       "label": "S&P 500 (SPY)",       "color": "#58a6ff", "yAxisID": "y"},
+    {"id": "NASDAQ100",   "label": "Nasdaq 100 (QQQ)",    "color": "#a371f7", "yAxisID": "y2"},
+    {"id": "DJIA",        "label": "道瓊工業 (DIA)",       "color": "#3fb950", "yAxisID": "y3", "hidden": True},
+    {"id": "NASDAQNQUSS", "label": "美國小型股 (IWM替代)", "color": "#d29922", "yAxisID": "y4"},
 ]
 
 
 def get_market_index_data():
-    """從 SQLite 讀取美股三大指數（SP500、NASDAQ100、DJIA）近 18 個月日線收盤價，對齊日期供多軸折線圖呈現。"""
+    """從 SQLite 讀取美股四大指數（SP500、NASDAQ100、DJIA、NASDAQNQUSS）近 18 個月日線收盤價，對齊日期供多軸折線圖呈現。"""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
 
@@ -449,587 +463,10 @@ def generate_html(data, market_indices=None):
         cat = item['category']
         grouped.setdefault(cat, []).append(item)
 
-    html_content = f"""
-    <!DOCTYPE html>
-    <html lang="zh-TW">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <meta name="color-scheme" content="dark">
-        <title>FRED 總體經濟數據儀表板 (Macroeconomic Dashboard)</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-        <!-- Include Chart.js -->
-        <meta name="referrer" content="strict-origin-when-cross-origin">
-        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-        <style>
-            @property --nav-fade-start {{
-                syntax: "<length>";
-                inherits: false;
-                initial-value: 0px;
-            }}
-
-            @property --nav-fade-end {{
-                syntax: "<length>";
-                inherits: false;
-                initial-value: 0px;
-            }}
-
-            :root {{
-                color-scheme: dark;
-                --bg-color: #0d1117;
-                --surface-color: #161b22;
-                --border-color: #30363d;
-                --text-main: #c9d1d9;
-                --text-muted: #8b949e;
-                --accent: #58a6ff;
-                --positive: #3fb950;
-                --negative: #f85149;
-                --card-bg: rgba(22, 27, 34, 0.7);
-            }}
-
-            *, *::before, *::after {{
-                box-sizing: border-box;
-            }}
-            
-            body {{
-                font-family: 'Inter', 'Noto Sans TC', sans-serif;
-                background-color: var(--bg-color);
-                color: var(--text-main);
-                margin: 0;
-                padding: 40px 20px;
-                line-height: 1.6;
-            }}
-            
-            .container {{
-                max-width: 1400px;
-                margin: 0 auto;
-            }}
-            
-            header {{
-                text-align: center;
-                margin-bottom: 60px;
-            }}
-            
-            h1 {{
-                font-size: 2.5rem;
-                font-weight: 700;
-                margin-bottom: 10px;
-                background: -webkit-linear-gradient(45deg, #58a6ff, #a371f7);
-                -webkit-background-clip: text;
-                -webkit-text-fill-color: transparent;
-                text-wrap: balance;
-            }}
-            
-            p.subtitle {{
-                color: var(--text-muted);
-                font-size: 1.1rem;
-            }}
-            
-            .frequency-section {{
-                scroll-margin-top: 100px; /* 確保點擊連結跳轉後區段標題不會被導航列遮住 */
-                margin-bottom: 60px;
-            }}
-
-            .frequency-section:focus:not(:focus-visible) {{
-                outline: none;
-            }}
-            
-            .frequency-title {{
-                font-size: 1.8rem;
-                border-bottom: 2px solid var(--border-color);
-                padding-bottom: 10px;
-                margin-bottom: 30px;
-                color: #fff;
-                text-wrap: balance;
-            }}
-            
-            .category-title {{
-                font-size: 1.2rem;
-                color: var(--accent);
-                margin-bottom: 20px;
-                margin-top: 40px;
-                font-weight: 600;
-                text-transform: uppercase;
-                letter-spacing: 1px;
-            }}
-            
-            .grid {{
-                display: grid;
-                grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
-                gap: 25px;
-                min-width: 0;
-            }}
-            
-            .card {{
-                background: var(--card-bg);
-                border: 1px solid var(--border-color);
-                border-radius: 16px;
-                padding: 24px;
-                transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
-                backdrop-filter: blur(10px);
-                position: relative;
-                overflow: hidden;
-                display: flex;
-                flex-direction: column;
-                min-width: 0;
-                max-width: 100%;
-            }}
-            
-            .card::before {{
-                content: '';
-                position: absolute;
-                top: 0;
-                left: 0;
-                width: 400%;
-                height: 3px;
-                background: linear-gradient(90deg, #58a6ff, #a371f7, #58a6ff);
-                opacity: 0;
-                transition: opacity 0.3s ease;
-            }}
-            
-            .card:hover {{
-                box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-                border-color: var(--accent);
-            }}
-            
-            .card:hover::before {{
-                opacity: 1;
-            }}
-
-            @media (prefers-reduced-motion: no-preference) {{
-                .card:hover {{
-                    transform: translateY(-5px);
-                }}
-                .card:hover::before {{
-                    animation: flow 2s linear infinite;
-                }}
-            }}
-            
-            @keyframes flow {{
-                0% {{ transform: translateX(-50%); }}
-                100% {{ transform: translateX(0); }}
-            }}
-            
-            .card-header-flex {{
-                display: flex;
-                justify-content: space-between;
-                align-items: flex-start;
-                gap: 10px;
-                margin-bottom: 12px;
-            }}
- 
-            .card-title-container {{
-                flex: 1;
-                min-width: 0;
-                display: flex;
-                flex-direction: column;
-                gap: 2px;
-            }}
-
-            .card-badges {{
-                display: flex;
-                flex-direction: column;
-                align-items: flex-end;
-                gap: 5px;
-                flex-shrink: 0;
-            }}
- 
-            .card-title-zh {{
-                font-size: 1.05rem;
-                font-weight: 500;
-                color: #fff;
-                line-height: 1.3;
-                text-wrap: balance;
-            }}
-            
-            .card-title-en {{
-                font-size: 0.82rem;
-                font-weight: 400;
-                color: var(--text-muted);
-                line-height: 1.2;
-            }}
-            
-            .card-value-container {{
-                display: flex;
-                align-items: baseline;
-                gap: 10px;
-                margin-bottom: 20px;
-            }}
- 
-            .card-value {{
-                font-size: 1.75rem;
-                font-weight: 700;
-                line-height: 1.2;
-                color: #fff;
-                white-space: nowrap;
-                flex-shrink: 0;
-                font-variant-numeric: tabular-nums;
-            }}
-
-            .card-meta-col {{
-                display: flex;
-                flex-direction: column;
-                gap: 4px;
-                min-width: 0;
-            }}
-            
-            .card-date {{
-                font-size: 0.85rem;
-                color: var(--text-muted);
-                display: flex;
-                align-items: center;
-                gap: 5px;
-                white-space: nowrap;
-                font-variant-numeric: tabular-nums;
-            }}
-
-            .card-date svg {{
-                flex-shrink: 0;
-            }}
-
-            .baseline-badge {{
-                font-size: 0.75rem;
-                color: var(--text-muted);
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 4px 6px;
-                font-variant-numeric: tabular-nums;
-            }}
-            
-            .badge {{
-                display: inline-block;
-                padding: 4px 10px;
-                border-radius: 12px;
-                font-size: 0.75rem;
-                background: rgba(139, 148, 158, 0.15);
-                color: var(--accent);
-                font-weight: 600;
-                white-space: nowrap;
-            }}
- 
-            .badge-new-1d {{
-                display: inline-block;
-                padding: 2px 8px;
-                border-radius: 6px;
-                font-size: 0.75rem;
-                background: linear-gradient(45deg, #ff4500, #ff8c00);
-                color: white;
-                font-weight: 800;
-                white-space: nowrap;
-                box-shadow: 0 0 12px rgba(255, 69, 0, 0.65);
-            }}
-            .badge-new-3d {{
-                display: inline-block;
-                padding: 2px 8px;
-                border-radius: 6px;
-                font-size: 0.75rem;
-                background: linear-gradient(45deg, #f85149, #a371f7);
-                color: white;
-                font-weight: 700;
-                white-space: nowrap;
-                box-shadow: 0 0 10px rgba(248, 81, 73, 0.45);
-            }}
-            .badge-new-7d {{
-                display: inline-block;
-                padding: 2px 8px;
-                border-radius: 6px;
-                font-size: 0.75rem;
-                background: linear-gradient(45deg, #1f6feb, #388bfd);
-                color: white;
-                font-weight: 700;
-                white-space: nowrap;
-                box-shadow: 0 0 8px rgba(31, 111, 235, 0.35);
-            }}
-
-            /* 改為合成層屬性（transform / opacity）且進場脈動 3 次後停在穩定光暈，避免靜置時持續觸發主執行緒重繪 */
-            @media (prefers-reduced-motion: no-preference) {{
-                .badge-new-1d {{
-                    animation: pulse-badge-strong 1.2s ease-in-out 3;
-                }}
-                .badge-new-3d {{
-                    animation: pulse-badge-soft 1.6s ease-in-out 3;
-                }}
-                .badge-new-7d {{
-                    animation: pulse-badge-soft 2s ease-in-out 3;
-                }}
-            }}
-
-            @keyframes pulse-badge-strong {{
-                0%, 100% {{ transform: scale(1); opacity: 1; }}
-                50% {{ transform: scale(0.95); opacity: 0.8; }}
-            }}
-            @keyframes pulse-badge-soft {{
-                0%, 100% {{ opacity: 1; }}
-                50% {{ opacity: 0.78; }}
-            }}
-            
-            .chart-container {{
-                height: 120px;
-                flex-shrink: 0;
-                width: 100%;
-                min-width: 0;
-                max-width: 100%;
-                overflow: hidden;
-                position: relative;
-                margin-top: auto;
-            }}
-
-            .chart-container canvas {{
-                max-width: 100% !important;
-            }}
-
-            /* 美股三大指數歷史趨勢卡片（仿造 combined.py 風格） */
-            .composite-card {{
-                background: var(--surface-color);
-                border: 1px solid var(--border-color);
-                border-radius: 12px;
-                padding: 24px;
-                margin-bottom: 40px;
-                min-width: 0;
-                max-width: 100%;
-            }}
-            .composite-card-title {{
-                font-size: 1.1rem;
-                font-weight: 600;
-                margin: 0 0 12px 0;
-                color: var(--accent);
-                text-wrap: balance;
-            }}
-            .history-chart-container {{
-                height: 400px;
-                position: relative;
-                width: 100%;
-                min-width: 0;
-                overflow: hidden;
-            }}
-            .history-chart-container canvas {{
-                max-width: 100% !important;
-                cursor: crosshair;
-                user-select: none;
-                -webkit-user-select: none;
-                touch-action: pan-y;
-            }}
-            .range-float-card {{
-                position: absolute;
-                top: 10px;
-                left: 0;
-                z-index: 5;
-                display: none;
-                pointer-events: none;
-                padding: 8px 12px;
-                border-radius: 8px;
-                background: rgba(13, 17, 23, 0.92);
-                border: 1.5px solid #58a6ff;
-                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-                font-size: 0.82rem;
-                line-height: 1.5;
-                color: #e6edf3;
-                max-width: calc(100% - 24px);
-                font-variant-numeric: tabular-nums;
-            }}
-            .range-float-card .rf-title {{
-                font-weight: 700;
-                margin-bottom: 2px;
-                white-space: nowrap;
-            }}
-            .range-float-card .rf-row {{
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-            }}
- 
-            a {{ text-decoration: none; }}
-
-            /* 導航列樣式 (Navigation Bar Styles) - 精緻磨砂玻璃質感與可捲動邊緣淡出提示 */
-            .nav-container {{
-                position: sticky;
-                top: 0;
-                z-index: 1000;
-                background: rgba(13, 17, 23, 0.85);
-                backdrop-filter: blur(15px);
-                -webkit-backdrop-filter: blur(15px);
-                border-bottom: 1px solid var(--border-color);
-                margin: -40px -20px 40px -20px;
-                padding: 15px 20px;
-                display: flex;
-                justify-content: center;
-            }}
-            
-            .nav-wrapper {{
-                display: flex;
-                gap: 12px;
-                max-width: 1400px;
-                width: 100%;
-                justify-content: center;
-                white-space: nowrap;
-                overflow-x: auto;
-                -webkit-overflow-scrolling: touch;
-                scrollbar-width: none; /* Firefox */
-                scroll-padding-inline: 2.5rem;
-                scroll-target-group: auto;
-                --nav-fade-size: 2.5rem;
-                mask:
-                    linear-gradient(black, black) no-clip subtract,
-                    linear-gradient(to right, black, transparent) 0 0 / var(--nav-fade-start) 100% no-repeat no-clip,
-                    linear-gradient(to right, transparent, black) 100% 0 / var(--nav-fade-end) 100% no-repeat no-clip;
-                animation: reveal-nav-fade-start linear both, hide-nav-fade-end linear both;
-                animation-timeline: scroll(self inline);
-                animation-range: 0 var(--nav-fade-size), calc(100% - var(--nav-fade-size)) 100%;
-                transition: --nav-fade-start 0.2s ease, --nav-fade-end 0.2s ease;
-            }}
-
-            .nav-wrapper.more-start {{
-                --nav-fade-start: var(--nav-fade-size);
-            }}
-
-            .nav-wrapper.more-end {{
-                --nav-fade-end: var(--nav-fade-size);
-            }}
-
-            @keyframes reveal-nav-fade-start {{
-                to {{ --nav-fade-start: var(--nav-fade-size); }}
-            }}
-
-            @keyframes hide-nav-fade-end {{
-                from {{ --nav-fade-end: var(--nav-fade-size); }}
-            }}
-            
-            .nav-wrapper::-webkit-scrollbar {{
-                display: none; /* Chrome/Safari */
-            }}
-            
-            .nav-link {{
-                flex-shrink: 0;
-                color: var(--text-muted);
-                font-size: 0.85rem;
-                font-weight: 600;
-                padding: 8px 16px;
-                border-radius: 10px;
-                transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-                border: 1px solid transparent;
-            }}
-            
-            .nav-link:hover {{
-                color: var(--accent);
-                background: rgba(88, 166, 255, 0.1);
-                border-color: rgba(88, 166, 255, 0.2);
-            }}
-
-            /* Scrollspy 目前區段高亮（使用 :is() 確保不支援 :target-current 的瀏覽器仍套用 .target-current） */
-            .nav-link:is(:target-current, .target-current) {{
-                color: #fff;
-                background: rgba(88, 166, 255, 0.16);
-                border-color: rgba(88, 166, 255, 0.45);
-                box-shadow: inset 0 -2px 0 var(--accent);
-            }}
-
-            /* 平滑滾動樣式 (僅於使用者未開啟減少動態時啟用) */
-            @media (prefers-reduced-motion: no-preference) {{
-                html {{
-                    scroll-behavior: smooth;
-                }}
-            }}
-            /* 底部連結區塊樣式 (Footer Links) */
-            .footer-links {{
-                margin-top: 80px;
-                padding: 40px 20px;
-                border-top: 1px solid var(--border-color);
-                display: flex;
-                justify-content: center;
-                gap: 20px;
-                flex-wrap: wrap;
-            }}
-            
-            .footer-btn {{
-                background: var(--surface-color);
-                border: 1px solid var(--border-color);
-                color: var(--text-main);
-                padding: 12px 24px;
-                border-radius: 12px;
-                font-size: 0.95rem;
-                font-weight: 600;
-                transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
-                display: flex;
-                align-items: center;
-                gap: 10px;
-            }}
-            
-            .footer-btn:hover {{
-                border-color: var(--accent);
-                background: rgba(88, 166, 255, 0.1);
-                color: var(--accent);
-            }}
-
-            @media (prefers-reduced-motion: no-preference) {{
-                .footer-btn:hover {{
-                    transform: translateY(-2px);
-                }}
-            }}
-
-            .footer-btn svg {{
-                opacity: 0.7;
-            }}
-
-            .nav-link:focus-visible,
-            .footer-btn:focus-visible,
-            .card:focus-visible {{
-                outline: 2px solid var(--accent);
-                outline-offset: 2px;
-            }}
-
-            /* 響應式優化 (Responsive Adjustments) */
-            @media (max-width: 1024px) {{
-                .nav-container {{
-                    margin: -40px -20px 30px -20px;
-                    padding: 12px 20px;
-                }}
-                .nav-wrapper {{
-                    justify-content: flex-start;
-                }}
-            }}
-
-            @media (max-width: 768px) {{
-                body {{
-                    padding: 20px 16px;
-                }}
-                .nav-container {{
-                    margin: -20px -16px 24px -16px;
-                    padding: 12px 16px;
-                }}
-                .grid {{
-                    grid-template-columns: 1fr;
-                    gap: 16px;
-                }}
-                .card {{
-                    padding: 20px 16px;
-                }}
-                .composite-card {{
-                    padding: 16px;
-                }}
-                .history-chart-container {{
-                    height: 300px;
-                }}
-            }}
-        </style>
-
-    </head>
-    <body>
-        <div class="container">
-            <header>
-                <h1>FRED 總體經濟數據儀表板</h1>
-                <p class="subtitle">追蹤關鍵市場指標與趨勢 (Real-time Macroeconomic Trends)</p>
-                <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 10px;">最後更新: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
-            </header>
-    """
-
-
     charts_config_json = []
 
     # ==========================================
-    # 產生成導航列 HTML (Generate Navigation Bar)
+    # 產生導航列連結 (Generate Navigation Links)
     # ==========================================
     nav_links = []
     # 根據使用者需求，從 "Labor Market" (CATEGORIES[3]) 開始每個大類做一個快速連結
@@ -1039,45 +476,34 @@ def generate_html(data, market_indices=None):
             display_name = CAT_ZH.get(cat, cat).split(' (')[0]
             cat_anchor = f"cat-{cat.replace(' ', '-').replace('&', '').lower()}"
             nav_links.append(f'<a href="#{cat_anchor}" class="nav-link">{display_name}</a>')
-    
-    nav_html = f"""
-    <nav class="nav-container" aria-label="指標分類導覽">
-        <div class="nav-wrapper">
-            {''.join(nav_links)}
-        </div>
-    </nav>
-    <main>
-    """
-    
-    # 將導航列插入 header 之後 (Insert nav_html after header)
-    html_content += nav_html
 
     # ==========================================
-    # 美股三大指數歷史趨勢（置於榮景期指標之前，仿造 combined.py 卡片）
+    # 美股四大指數歷史趨勢（置於榮景期指標之前，仿造 combined.py 卡片）
     # ==========================================
+    market_indices_section = ""
     if market_indices and market_indices.get("datasets"):
-        html_content += """
+        market_indices_section = """
             <div class="composite-card">
-                <h2 class="composite-card-title">美股三大指數歷史趨勢 (US Major Indices History)</h2>
+                <h2 class="composite-card-title">美股四大指數歷史趨勢 (US Major Indices History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
-                    過去 18 個月 S&amp;P 500 (SPY)、Nasdaq 100 (QQQ) 與道瓊工業指數 (DIA) 的動態變化（圖表上拖曳可量測區間）
+                    過去 18 個月 S&amp;P 500 (SPY)、Nasdaq 100 (QQQ)、道瓊工業 (DIA) 與美國小型股 (IWM替代) 的動態變化（圖表上拖曳可量測區間）
                 </div>
                 <div class="history-chart-container">
-                    <canvas id="market_indices_chart" role="img" aria-label="美股三大指數歷史趨勢圖"></canvas>
+                    <canvas id="market_indices_chart" role="img" aria-label="美股四大指數歷史趨勢圖"></canvas>
                 </div>
             </div>
         """
 
+    category_sections = []
     for cat in CATEGORIES:
         items = grouped[cat]
         if not items:
             continue
-        
+
         cat_anchor = f"cat-{cat.replace(' ', '-').replace('&', '').lower()}"
         safe_cat_title = html.escape(CAT_ZH.get(cat, cat), quote=True)
-        html_content += f'<section id="{cat_anchor}" class="frequency-section" tabindex="-1"><h2 class="frequency-title">{safe_cat_title}</h2>'
-        html_content += '<div class="grid">'
-        
+        sec_parts = [f'<section id="{cat_anchor}" class="frequency-section" tabindex="-1"><h2 class="frequency-title">{safe_cat_title}</h2><div class="grid">']
+
         for item in items:
             if item['id'] == 'FEAR_GREED_INDEX':
                 link = 'https://www.cnn.com/markets/fear-and-greed'
@@ -1085,12 +511,12 @@ def generate_html(data, market_indices=None):
                 link = None
             else:
                 link = f"https://fred.stlouisfed.org/series/{item['id']}"
-            
+
             val_color = ""
             if item.get('raw_val') is not None:
                 if item['id'] == 'SAHMREALTIME' and item['raw_val'] >= 0.5:
                     val_color = "color: var(--negative);"
-            
+
             if item['history']:
                 charts_config_json.append({
                     "id": item['chart_id'],
@@ -1105,7 +531,7 @@ def generate_html(data, market_indices=None):
                     "fmt": item.get('format', '{value}'),
                     "decimals": item.get('decimals', 2)
                 })
-            
+
             baseline_html = ""
             if item.get('baseline_display_val'):
                 safe_base_disp = html.escape(item["baseline_display_val"], quote=True)
@@ -1156,7 +582,7 @@ def generate_html(data, market_indices=None):
                 card_open = '<article class="card">'
                 card_close = '</article>'
 
-            html_content += f"""
+            sec_parts.append(f"""
             {card_open}
                 <div class="card-header-flex">
                     <div class="card-title-container">
@@ -1182,502 +608,21 @@ def generate_html(data, market_indices=None):
                     <canvas id="{item['chart_id']}" role="img" aria-label="{safe_name_zh} 趨勢圖"></canvas>
                 </div>
             {card_close}
-            """
-        html_content += '</div></section>'
- 
-    html_content += f"""
-            </main>
-            <!-- 底部擴充連結 (Footer Expansion Links) -->
-            <footer class="footer-links">
-                <a href="{COMBINED_HTML_PATH}" class="footer-btn">
-                    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18 9l-5 5-2-2-4 4"></path></svg>
-                    切換至：綜合對比儀表板
-                </a>
-                <a href="{AI_HTML_PATH}" class="footer-btn">
-                    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="9"></line><line x1="9" y1="13" x2="15" y2="13"></line><line x1="9" y1="17" x2="13" y2="17"></line></svg>
-                    切換至：AI 專用精簡版
-                </a>
-            </footer>
-        </div>
-    """
-    
-    html_content += """
-        <script>
-            document.addEventListener('DOMContentLoaded', function() {
-                if (typeof Chart === 'undefined') return;
+            """)
+        sec_parts.append('</div></section>')
+        category_sections.append(''.join(sec_parts))
 
-                // Chart configuration and rendering
-                const chartConfigs = """ + _safe_json_for_script(charts_config_json) + """;
-                const marketIndicesData = """ + _safe_json_for_script(market_indices) + """;
-                
-                Chart.defaults.color = '#8b949e';
-                Chart.defaults.font.family = "'Inter', sans-serif";
+    html_content = _render_template('index.html', {
+        'LAST_UPDATED': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'NAV_LINKS': ''.join(nav_links),
+        'MARKET_INDICES_SECTION': market_indices_section,
+        'CATEGORY_SECTIONS': ''.join(category_sections),
+        'COMBINED_HTML_PATH': COMBINED_HTML_PATH,
+        'AI_HTML_PATH': AI_HTML_PATH,
+        'CHARTS_CONFIG_JSON': _safe_json_for_script(charts_config_json),
+        'MARKET_INDICES_JSON': _safe_json_for_script(market_indices),
+    })
 
-                // 渲染美股三大指數歷史趨勢圖（仿造 combined.py 市場情緒與信用風險歷史趨勢，含拖曳區間量測）
-                const marketIndicesCtx = document.getElementById('market_indices_chart');
-                if (marketIndicesCtx && marketIndicesData && Array.isArray(marketIndicesData.datasets)) {
-                    const fmtSign = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
-                    const getValidBounds = (arr, lo, hi) => {
-                        let a = -1, b = -1;
-                        for (let i = lo; i <= hi; i++) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { a = i; break; }
-                        for (let i = hi; i >= lo; i--) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { b = i; break; }
-                        return (a !== -1 && b !== -1) ? { a, b, v0: Number(arr[a]), v1: Number(arr[b]) } : null;
-                    };
-                    const calcDays = (d1, d2) => {
-                        const p1 = String(d1 || '').split('-').map(Number);
-                        const p2 = String(d2 || '').split('-').map(Number);
-                        if (p1.length !== 3 || p2.length !== 3) return null;
-                        const t1 = Date.UTC(p1[0], p1[1] - 1, p1[2]), t2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
-                        return (Number.isFinite(t1) && Number.isFinite(t2)) ? Math.max(0, Math.round((t2 - t1) / 86400000)) : null;
-                    };
-
-                    // 圖內浮動卡片 + 漲跌變色選取帶（與 combined.py 相同互動體驗）
-                    const cardEl = document.createElement('div');
-                    cardEl.className = 'range-float-card';
-                    if (marketIndicesCtx.parentNode) marketIndicesCtx.parentNode.appendChild(cardEl);
-
-                    const st = { chart: null, down: false, drag: false, active: false, downX: 0, p0: 0, i0: 0, i1: 0 };
-                    const clearRange = () => {
-                        st.down = st.drag = st.active = false;
-                        cardEl.style.display = 'none';
-                        if (st.chart) st.chart.draw();
-                    };
-                    const getIdx = (clientX) => {
-                        const c = st.chart, a = c && c.chartArea, x = c && c.scales && c.scales.x;
-                        if (!a || !x) return null;
-                        const relX = clientX - marketIndicesCtx.getBoundingClientRect().left;
-                        const idx = Math.round(Number(x.getValueForPixel(Math.max(a.left, Math.min(a.right, relX)))));
-                        return Number.isFinite(idx) ? Math.max(0, Math.min(c.data.labels.length - 1, idx)) : null;
-                    };
-                    const inArea = (clientX, clientY) => {
-                        const a = st.chart && st.chart.chartArea;
-                        if (!a) return false;
-                        const r = marketIndicesCtx.getBoundingClientRect();
-                        const x = clientX - r.left, y = clientY - r.top;
-                        return x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
-                    };
-
-                    const rangePlugin = {
-                        id: 'rangeMeasureFloat',
-                        afterDatasetsDraw: (chart) => {
-                            if (!st.active) { cardEl.style.display = 'none'; return; }
-                            const xScale = chart.scales.x, area = chart.chartArea;
-                            const lo = Math.min(st.i0, st.i1), hi = Math.max(st.i0, st.i1);
-                            const x1 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(lo)));
-                            const x2 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(hi)));
-
-                            const rows = [];
-                            let primaryDiff = 0, primaryFound = false;
-                            chart.data.datasets.forEach((ds, idx) => {
-                                if (!chart.isDatasetVisible(idx)) return;
-                                const bnd = getValidBounds(ds.data, lo, hi);
-                                if (!bnd) return;
-                                const diff = bnd.v1 - bnd.v0;
-                                const isSP = /S&P\\s*500/i.test(String(ds.label || ''));
-                                if (isSP || !primaryFound) { primaryDiff = diff; primaryFound = true; }
-                                const deltaStr = Math.abs(bnd.v0) > 1e-9
-                                    ? fmtSign((diff / Math.abs(bnd.v0)) * 100, 2) + '%'
-                                    : fmtSign(diff, 2);
-                                rows.push({
-                                    name: ds.label,
-                                    deltaStr,
-                                    rangeStr: bnd.v0.toFixed(2) + ' → ' + bnd.v1.toFixed(2),
-                                    color: diff > 1e-9 ? '#3fb950' : (diff < -1e-9 ? '#f85149' : '#c9d1d9')
-                                });
-                            });
-
-                            const theme = primaryDiff > 1e-9
-                                ? { stroke: '#3fb950', fill: 'rgba(63, 185, 80, 0.14)' }
-                                : (primaryDiff < -1e-9
-                                    ? { stroke: '#f85149', fill: 'rgba(248, 81, 73, 0.14)' }
-                                    : { stroke: '#58a6ff', fill: 'rgba(88, 166, 255, 0.14)' });
-
-                            const ctx = chart.ctx;
-                            ctx.save();
-                            ctx.fillStyle = theme.fill;
-                            ctx.fillRect(Math.min(x1, x2), area.top, Math.max(1, Math.abs(x2 - x1)), area.bottom - area.top);
-                            ctx.strokeStyle = theme.stroke;
-                            ctx.lineWidth = 1.5;
-                            ctx.setLineDash([4, 4]);
-                            [x1, x2].forEach(px => { ctx.beginPath(); ctx.moveTo(px, area.top); ctx.lineTo(px, area.bottom); ctx.stroke(); });
-                            ctx.restore();
-
-                            const d1 = chart.data.labels[lo] || '', d2 = chart.data.labels[hi] || '';
-                            const days = calcDays(d1, d2);
-                            const dur = days === null ? '' : (days >= 14 ? '（' + Math.round(days / 7) + ' 週 · ' + days + ' 天）' : '（' + days + ' 天）');
-                            cardEl.textContent = '';
-                            cardEl.style.borderColor = theme.stroke;
-
-                            const titleEl = document.createElement('div');
-                            titleEl.className = 'rf-title';
-                            titleEl.textContent = d1 + ' → ' + d2 + dur;
-                            cardEl.appendChild(titleEl);
-
-                            rows.forEach(r => {
-                                const rowEl = document.createElement('div');
-                                rowEl.className = 'rf-row';
-                                rowEl.style.color = r.color;
-                                rowEl.textContent = r.name + ': ' + r.deltaStr + '（' + r.rangeStr + '）';
-                                cardEl.appendChild(rowEl);
-                            });
-
-                            cardEl.style.display = 'block';
-                            const cardW = cardEl.offsetWidth || 220;
-                            const leftPx = Math.max(area.left + 6, Math.min(area.right - cardW - 6, (x1 + x2) / 2 - cardW / 2));
-                            cardEl.style.left = leftPx + 'px';
-                            cardEl.style.top = (area.top + 8) + 'px';
-                        }
-                    };
-
-                    const marketIndicesChart = new Chart(marketIndicesCtx, {
-                        type: 'line',
-                        plugins: [rangePlugin],
-                        data: {
-                            labels: marketIndicesData.labels,
-                            datasets: marketIndicesData.datasets.map(ds => ({
-                                label: ds.label,
-                                data: ds.data,
-                                borderColor: ds.borderColor,
-                                yAxisID: ds.yAxisID,
-                                hidden: Boolean(ds.hidden),
-                                borderWidth: 2,
-                                pointRadius: 0,
-                                pointHoverRadius: 5,
-                                tension: 0.2,
-                                spanGaps: true
-                            }))
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            interaction: { mode: 'index', intersect: false },
-                            plugins: {
-                                legend: { labels: { color: '#c9d1d9' } },
-                                tooltip: {
-                                    backgroundColor: 'rgba(22, 27, 34, 0.9)',
-                                    bodyColor: '#c9d1d9',
-                                    callbacks: {
-                                        label: function(context) {
-                                            const val = context.parsed.y;
-                                            if (val === null || Number.isNaN(val)) return context.dataset.label + ': N/A';
-                                            return context.dataset.label + ': ' + val.toFixed(2);
-                                        }
-                                    }
-                                }
-                            },
-                            scales: {
-                                x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
-                                y: {
-                                    type: 'linear', position: 'left',
-                                    title: { display: true, text: 'S&P 500 (SPY)', color: '#58a6ff' },
-                                    ticks: { color: '#58a6ff' },
-                                    grid: { color: '#30363d' }
-                                },
-                                y2: {
-                                    type: 'linear', position: 'right',
-                                    title: { display: true, text: 'Nasdaq 100 (QQQ)', color: '#a371f7' },
-                                    ticks: { color: '#a371f7' },
-                                    grid: { display: false }
-                                },
-                                y3: {
-                                    type: 'linear', position: 'right',
-                                    display: 'auto',
-                                    title: { display: true, text: '道瓊工業 (DIA)', color: '#3fb950' },
-                                    ticks: { color: '#3fb950' },
-                                    grid: { display: false }
-                                }
-                            }
-                        }
-                    });
-
-                    st.chart = marketIndicesChart;
-                    marketIndicesCtx.addEventListener('pointerdown', (e) => {
-                        if ((e.pointerType === 'mouse' && e.button !== 0) || !inArea(e.clientX, e.clientY)) return;
-                        const idx = getIdx(e.clientX);
-                        if (idx === null) return;
-                        st.down = true; st.drag = false; st.downX = e.clientX; st.p0 = idx;
-                        try { marketIndicesCtx.setPointerCapture(e.pointerId); } catch (_) {}
-                    });
-                    marketIndicesCtx.addEventListener('pointermove', (e) => {
-                        if (!st.down) return;
-                        if (!st.drag && Math.abs(e.clientX - st.downX) > 4) { st.drag = true; st.active = true; st.i0 = st.p0; }
-                        if (!st.drag) return;
-                        const idx = getIdx(e.clientX);
-                        if (idx !== null) { st.i1 = idx; marketIndicesChart.draw(); }
-                    });
-                    const endDrag = (e) => {
-                        if (!st.down) return;
-                        const wasDrag = st.drag;
-                        st.down = st.drag = false;
-                        try { marketIndicesCtx.releasePointerCapture(e.pointerId); } catch (_) {}
-                        if ((!wasDrag && st.active && inArea(e.clientX, e.clientY)) || (wasDrag && st.i0 === st.i1)) clearRange();
-                    };
-                    marketIndicesCtx.addEventListener('pointerup', endDrag);
-                    marketIndicesCtx.addEventListener('pointercancel', endDrag);
-                    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') clearRange(); });
-                }
-
-                const configById = new Map();
-                chartConfigs.forEach(conf => configById.set(conf.id, conf));
-
-                function renderIndicatorChart(conf) {
-                    const ctx = document.getElementById(conf.id);
-                    if (!ctx || ctx.dataset.rendered) return;
-                    ctx.dataset.rendered = '1';
-                    
-                    const data = conf.data;
-                    const labels = data.map(d => d.x);
-                    const values = data.map(d => d.y);
-                    // 由單一基準數值動態展開陣列，避免於 HTML 重複序列化龐大基準線資料
-                    const baselineValues = conf.baseline_val != null
-                        ? new Array(labels.length).fill(conf.baseline_val)
-                        : [];
-                    
-                    let baseColor = 'rgba(139, 148, 158, 0.5)';
-                    let baseDash = [5, 5];
-                    let baseWidth = 1.5;
-                    if (conf.baseline_mode === 'zero') {
-                        baseColor = '#f85149';
-                        baseDash = [];
-                        baseWidth = 2;
-                    }
-                    
-                    let lineColor = '#58a6ff';
-                    let gradientStart = 'rgba(88, 166, 255, 0.2)';
-                    let gradientEnd = 'rgba(88, 166, 255, 0)';
-                    
-                    if (conf.is_negative) {
-                        lineColor = '#f85149';
-                        gradientStart = 'rgba(248, 81, 73, 0.2)';
-                        gradientEnd = 'rgba(248, 81, 73, 0)';
-                    }
-                    
-                    const gradient = ctx.getContext('2d').createLinearGradient(0, 0, 0, 120);
-                    gradient.addColorStop(0, gradientStart);
-                    gradient.addColorStop(1, gradientEnd);
-                    
-                    // 建立 datasets 陣列：先組合基準線，最後推入實際數值線
-                    const datasets = [
-                        // Dataset 0：18 月均線（灰色虛線）或 SOFR 專用 0 軸（紅實線）
-                        {
-                            data: baselineValues,
-                            borderColor: baseColor,
-                            borderWidth: baseWidth,
-                            borderDash: baseDash,
-                            pointRadius: 0,
-                            pointHoverRadius: 0,
-                            fill: false,
-                            tension: 0,
-                            tooltip: { callbacks: { label: function() { return null; } } }
-                        }
-                    ];
-                    
-                    // Dataset 1+（選用）：dual 模式依序繪製單條或多條門檻實線（預設 0 軸，支援自訂數值與顏色）
-                    if (conf.baseline_mode === 'dual') {
-                        const thresholds = Array.isArray(conf.thresholds) && conf.thresholds.length > 0
-                            ? conf.thresholds
-                            : [{ value: 0, color: 'rgba(248, 81, 73, 0.7)' }];
-                        thresholds.forEach(th => {
-                            const parsedThreshold = Number(th.value);
-                            if (!Number.isFinite(parsedThreshold)) return;
-                            const thresholdValues = new Array(labels.length).fill(parsedThreshold);
-                            datasets.push({
-                                data: thresholdValues,
-                                borderColor: th.color || 'rgba(248, 81, 73, 0.7)',
-                                borderWidth: 1.5,
-                                borderDash: [],
-                                pointRadius: 0,
-                                pointHoverRadius: 0,
-                                fill: false,
-                                tension: 0,
-                                tooltip: { callbacks: { label: function() { return null; } } }
-                            });
-                        });
-                    }
-                    
-                    // 最後一個 dataset：實際指標數值（藍色面積線）
-                    datasets.push({
-                        data: values,
-                        borderColor: lineColor,
-                        backgroundColor: gradient,
-                        borderWidth: 2,
-                        pointRadius: 0,
-                        pointHoverRadius: 4,
-                        fill: true,
-                        tension: 0.4
-                    });
-                    
-                    new Chart(ctx, {
-                        type: 'line',
-                        data: {
-                            labels: labels,
-                            datasets: datasets
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            layout: {
-                                padding: {
-                                    left: 4,
-                                    right: 10,
-                                    top: 4,
-                                    bottom: 2
-                                }
-                            },
-                            plugins: {
-                                legend: { display: false },
-                                tooltip: {
-                                    intersect: false,
-                                    mode: 'index',
-                                    backgroundColor: 'rgba(22, 27, 34, 0.9)',
-                                    titleColor: '#fff',
-                                    bodyColor: '#c9d1d9',
-                                    borderColor: '#30363d',
-                                    borderWidth: 1,
-                                    padding: 10,
-                                    displayColors: false,
-                                    callbacks: {
-                                        label: function(context) {
-                                            // 僅最後一個 dataset（實際數值線）顯示 tooltip，跳過所有基準線
-                                            const lastIdx = context.chart.data.datasets.length - 1;
-                                            if (context.datasetIndex !== lastIdx) return null;
-                                            const fmt = conf.fmt || '{value}';
-                                            const dec = conf.decimals != null ? conf.decimals : 2;
-                                            const num = parseFloat(context.parsed.y).toFixed(dec);
-                                            return fmt.replace('{value}', num);
-                                        }
-                                    }
-                                }
-                            },
-                            scales: {
-                                x: {
-                                    display: false
-                                },
-                                y: {
-                                    display: false,
-                                    grace: '10%' 
-                                }
-                            },
-                            interaction: {
-                                mode: 'nearest',
-                                axis: 'x',
-                                intersect: false
-                            }
-                        }
-                    });
-                }
-
-                // 僅在圖表進入視口附近（200px 緩衝）時才建立 Chart.js 實例，減少首屏主執行緒阻塞
-                if ('IntersectionObserver' in window) {
-                    const observer = new IntersectionObserver(entries => {
-                        entries.forEach(entry => {
-                            if (!entry.isIntersecting) return;
-                            const conf = configById.get(entry.target.id);
-                            if (conf) {
-                                renderIndicatorChart(conf);
-                                observer.unobserve(entry.target);
-                            }
-                        });
-                    }, { rootMargin: '200px 0px' });
-
-                    chartConfigs.forEach(conf => {
-                        const el = document.getElementById(conf.id);
-                        if (el) observer.observe(el);
-                    });
-                } else {
-                    chartConfigs.forEach(renderIndicatorChart);
-                }
-
-                // 字體與外部資源載入完成後，若網址帶有 #錨點且使用者尚未手動捲動，補做一次精準定位
-                if (window.location.hash) {
-                    let userInteracted = false;
-                    const markInteracted = () => { userInteracted = true; };
-                    window.addEventListener('wheel', markInteracted, { passive: true, once: true });
-                    window.addEventListener('touchstart', markInteracted, { passive: true, once: true });
-                    window.addEventListener('keydown', markInteracted, { passive: true, once: true });
-
-                    const realignHash = () => {
-                        if (userInteracted) return;
-                        try {
-                            const targetId = decodeURIComponent(window.location.hash.slice(1));
-                            const targetEl = document.getElementById(targetId);
-                            if (targetEl) {
-                                targetEl.scrollIntoView({ behavior: 'auto', block: 'start' });
-                            }
-                        } catch (e) {}
-                    };
-
-                    if (document.fonts && document.fonts.ready) {
-                        document.fonts.ready.then(realignHash);
-                    }
-                    window.addEventListener('load', realignHash, { once: true });
-                }
-
-                // 導覽列 Scrollspy（原生 scroll-target-group 同步 aria-current，舊瀏覽器降級為 IntersectionObserver）
-                const navWrapper = document.querySelector('.nav-wrapper');
-                const navLinks = Array.from(document.querySelectorAll('.nav-wrapper .nav-link'));
-                if (navWrapper && navLinks.length > 0) {
-                    const supportsScrollTargetGroup = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('scroll-target-group', 'auto');
-                    if (supportsScrollTargetGroup) {
-                        const syncAriaCurrent = () => {
-                            const activeLink = navWrapper.querySelector('.nav-link:target-current');
-                            navLinks.forEach(link => {
-                                link.setAttribute('aria-current', link === activeLink ? 'true' : 'false');
-                            });
-                        };
-                        syncAriaCurrent();
-                        document.addEventListener('scrollend', syncAriaCurrent, { passive: true });
-                    } else if ('IntersectionObserver' in window) {
-                        const linkById = new Map();
-                        navLinks.forEach(link => {
-                            const href = link.getAttribute('href') || '';
-                            if (href.startsWith('#')) linkById.set(href.slice(1), link);
-                        });
-                        const trackedSections = Array.from(linkById.keys())
-                            .map(id => document.getElementById(id))
-                            .filter(Boolean);
-
-                        const spyObserver = new IntersectionObserver(entries => {
-                            entries.forEach(entry => {
-                                if (!entry.isIntersecting) return;
-                                const activeLink = linkById.get(entry.target.id);
-                                navLinks.forEach(link => {
-                                    const isActive = link === activeLink;
-                                    link.classList.toggle('target-current', isActive);
-                                    link.setAttribute('aria-current', isActive ? 'true' : 'false');
-                                });
-                            });
-                        }, { rootMargin: '-20% 0px -65% 0px', threshold: 0 });
-
-                        trackedSections.forEach(sec => spyObserver.observe(sec));
-                    }
-
-                    // 橫向導覽列邊緣淡出提示降級（不支援 animation-timeline: scroll() 時以 IntersectionObserver 控制）
-                    const supportsScrollTimeline = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('animation-timeline', 'scroll()');
-                    if (!supportsScrollTimeline && 'IntersectionObserver' in window) {
-                        const firstLink = navWrapper.firstElementChild;
-                        const lastLink = navWrapper.lastElementChild;
-                        if (firstLink && lastLink) {
-                            const fadeObserver = new IntersectionObserver(entries => {
-                                entries.forEach(entry => {
-                                    if (entry.target === firstLink) {
-                                        navWrapper.classList.toggle('more-start', entry.intersectionRatio < 1);
-                                    } else if (entry.target === lastLink) {
-                                        navWrapper.classList.toggle('more-end', entry.intersectionRatio < 1);
-                                    }
-                                });
-                            }, { root: navWrapper, threshold: 1, rootMargin: '1px' });
-                            fadeObserver.observe(firstLink);
-                            fadeObserver.observe(lastLink);
-                        }
-                    }
-                }
-            });
-        </script>
-    </body>
-    </html>
-    """
-    
     with open(HTML_PATH, 'w', encoding='utf-8') as f:
         f.write(html_content)
     print(f"Index HTML generated at {HTML_PATH}")
@@ -1720,36 +665,7 @@ def generate_ai_html(data):
         'FEAR_GREED_INDEX': 'FEAR_GREED_INDEX (CNN)',
     }
 
-    html_content = f"""<!DOCTYPE html>
-<html lang="zh-TW">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FRED 總體經濟數據 - AI Parsing Version</title>
-</head>
-<body>
-    <main>
-    <h1>FRED Macroeconomic Data (For AI Analysis)</h1>
-    <p>Generated at: {now_utc.strftime('%Y-%m-%d %H:%M:%S')} (UTC) / {now_tw.strftime('%Y-%m-%d %H:%M:%S')} (GMT+8)</p>
-    <p>Latest Data Date: {html.escape(latest_data_date, quote=True)}</p>
-    <hr>
-"""
-
-    # 拆解為獨立 6 欄純文字結構，移除重複超連結並避免數值與發布日混雜
-    html_content += """
-<table border="1" cellpadding="5" cellspacing="0">
-  <thead>
-    <tr>
-      <th>Series ID</th>
-      <th>Indicator Name</th>
-      <th>Latest Value</th>
-      <th>18M Baseline</th>
-      <th>Released Date</th>
-      <th>Category</th>
-    </tr>
-  </thead>
-  <tbody>
-"""
+    table_rows = []
     for cat in ai_categories:
         items = grouped[cat]
         if not items:
@@ -1766,22 +682,24 @@ def generate_ai_html(data):
                 baseline = 'N/A'
 
             # 對所有儲存格內容進行 HTML 實體轉義（如 '<5 Weeks' -> '&lt;5 Weeks'、'&' -> '&amp;'）
-            html_content += "    <tr>\n"
-            html_content += f"      <td>{html.escape(series_id_text, quote=True)}</td>\n"
-            html_content += f"      <td>{html.escape(item['name'], quote=True)}</td>\n"
-            html_content += f"      <td>{html.escape(item['display_val'], quote=True)}</td>\n"
-            html_content += f"      <td>{html.escape(baseline, quote=True)}</td>\n"
-            html_content += f"      <td>{html.escape(item['date'], quote=True)}</td>\n"
-            html_content += f"      <td>{html.escape(cat, quote=True)}</td>\n"
-            html_content += "    </tr>\n"
+            table_rows.append(
+                "    <tr>\n"
+                f"      <td>{html.escape(series_id_text, quote=True)}</td>\n"
+                f"      <td>{html.escape(item['name'], quote=True)}</td>\n"
+                f"      <td>{html.escape(item['display_val'], quote=True)}</td>\n"
+                f"      <td>{html.escape(baseline, quote=True)}</td>\n"
+                f"      <td>{html.escape(item['date'], quote=True)}</td>\n"
+                f"      <td>{html.escape(cat, quote=True)}</td>\n"
+                "    </tr>\n"
+            )
 
-    html_content += """
-  </tbody>
-</table>
-</main>
-</body>
-</html>
-"""
+    html_content = _render_template('ai_view.html', {
+        'GENERATED_AT_UTC': now_utc.strftime('%Y-%m-%d %H:%M:%S'),
+        'GENERATED_AT_TW': now_tw.strftime('%Y-%m-%d %H:%M:%S'),
+        'LATEST_DATA_DATE': html.escape(latest_data_date, quote=True),
+        'TABLE_ROWS': ''.join(table_rows),
+    })
+
     with open(AI_HTML_PATH, 'w', encoding='utf-8') as f:
         f.write(html_content)
     print(f"AI simplified view generated at {AI_HTML_PATH}")

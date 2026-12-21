@@ -14,6 +14,19 @@ def _safe_json_for_script(obj, allow_nan=False):
         .replace('>', '\\u003e')
         .replace('&', '\\u0026')
     )
+
+
+TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
+
+
+def _render_template(template_name, context):
+    """從 templates/ 目錄讀取 HTML 範本並替換 {{KEY}} 佔位符，避免於 Python 中內嵌大量 HTML/CSS/JS。"""
+    template_path = os.path.join(TEMPLATES_DIR, template_name)
+    with open(template_path, 'r', encoding='utf-8') as f:
+        rendered = f.read()
+    for key, value in context.items():
+        rendered = rendered.replace(f"{{{{{key}}}}}", str(value))
+    return rendered
 from datetime import timedelta
 import bisect
 
@@ -544,223 +557,9 @@ def get_history_indices(days=540):
     }
 
 def generate_combined_html(grouped_data, composite_data=None, fast_composite_data=None, history_data=None):
-    html_template = f"""
-    <!DOCTYPE html>
-    <html lang="zh-TW">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <meta name="color-scheme" content="dark">
-        <title>FRED 綜合對比分析 (Comparative Analysis)</title>
-        <meta name="referrer" content="strict-origin-when-cross-origin">
-        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-        <style>
-            :root {{
-                color-scheme: dark;
-                --bg-color: #0d1117;
-                --surface-color: #161b22;
-                --border-color: #30363d;
-                --text-main: #c9d1d9;
-                --text-muted: #8b949e;
-                --accent: #58a6ff;
-            }}
-            *, *::before, *::after {{
-                box-sizing: border-box;
-            }}
-            body {{
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-                background-color: var(--bg-color);
-                color: var(--text-main);
-                margin: 0;
-                padding: 40px 20px;
-            }}
-            .container {{ max-width: 1200px; margin: 0 auto; }}
-            header {{ text-align: center; margin-bottom: 50px; }}
-            h1 {{ color: #fff; margin-bottom: 10px; text-wrap: balance; }}
-            .grid {{
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
-                gap: 25px;
-                min-width: 0;
-            }}
-            .card {{
-                background: var(--surface-color);
-                border: 1px solid var(--border-color);
-                border-radius: 12px;
-                padding: 24px;
-                display: flex;
-                flex-direction: column;
-                min-width: 0;
-                max-width: 100%;
-            }}
-            .card-title {{
-                font-size: 1.1rem;
-                font-weight: 600;
-                margin-bottom: 20px;
-                color: var(--accent);
-                text-wrap: balance;
-            }}
-            h2.card-title {{
-                margin-top: 0;
-            }}
-            .chart-container {{
-                min-height: 300px;
-                position: relative;
-                width: 100%;
-                min-width: 0;
-                overflow: hidden;
-            }}
-            .composite-card {{
-                background: var(--surface-color);
-                border: 1px solid var(--border-color);
-                border-radius: 12px;
-                padding: 24px;
-                margin-bottom: 30px;
-                min-width: 0;
-                max-width: 100%;
-            }}
-            .score-display {{
-                font-size: 4rem;
-                font-weight: bold;
-                text-align: center;
-                margin: 20px 0;
-                font-variant-numeric: tabular-nums;
-            }}
-            .score-positive {{ color: #3fb950; }}
-            .score-negative {{ color: #f85149; }}
-            .score-neutral {{ color: #c9d1d9; }}
-            .comp-table {{ width: 100%; min-width: 640px; border-collapse: collapse; margin-top: 0; font-size: 0.9rem; }}
-            .comp-table th, .comp-table td {{ padding: 10px; text-align: left; border-bottom: 1px solid var(--border-color); }}
-            .comp-table th {{ color: var(--text-muted); text-wrap: balance; }}
-            .comp-table thead th {{
-                position: sticky;
-                inset-block-start: 0;
-                background: var(--surface-color);
-                z-index: 1;
-            }}
-            .comp-table td {{ font-variant-numeric: tabular-nums; }}
-            .status-favorable {{ color: #3fb950; }}
-            .status-unfavorable {{ color: #f85149; }}
-            .status-neutral {{ color: var(--text-muted); }}
-            .top-nav {{
-                display: flex;
-                justify-content: center;
-                flex-wrap: wrap;
-                gap: 12px;
-                margin-top: 16px;
-            }}
-            .nav-btn {{
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                padding: 8px 16px;
-                border-radius: 10px;
-                background: var(--surface-color);
-                border: 1px solid var(--border-color);
-                color: var(--text-main);
-                text-decoration: none;
-                font-size: 0.9rem;
-                font-weight: 600;
-                transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
-            }}
-            .nav-btn:hover {{
-                border-color: var(--accent);
-                color: var(--accent);
-                background: rgba(88, 166, 255, 0.1);
-            }}
-            .nav-btn:focus-visible,
-            summary:focus-visible,
-            .table-wrapper:focus-visible {{
-                outline: 2px solid var(--accent);
-                outline-offset: 2px;
-            }}
-            .card-deferred {{
-                content-visibility: auto;
-                contain-intrinsic-size: auto none auto 380px;
-            }}
-            .chart-container canvas {{
-                cursor: crosshair;
-                user-select: none;
-                -webkit-user-select: none;
-                touch-action: pan-y;
-            }}
-            .range-float-card {{
-                position: absolute;
-                top: 10px;
-                left: 0;
-                z-index: 5;
-                display: none;
-                pointer-events: none;
-                padding: 8px 12px;
-                border-radius: 8px;
-                background: rgba(13, 17, 23, 0.92);
-                border: 1.5px solid #58a6ff;
-                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-                font-size: 0.82rem;
-                line-height: 1.5;
-                color: #e6edf3;
-                max-width: calc(100% - 24px);
-                font-variant-numeric: tabular-nums;
-            }}
-            .range-float-card .rf-title {{
-                font-weight: 700;
-                margin-bottom: 2px;
-                white-space: nowrap;
-            }}
-            .range-float-card .rf-row {{
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-            }}
-            .table-wrapper {{
-                width: 100%;
-                max-height: min(560px, 75vh);
-                overflow: auto;
-                -webkit-overflow-scrolling: touch;
-                margin-top: 16px;
-                border-radius: 8px;
-            }}
-            @media (max-width: 768px) {{
-                body {{
-                    padding: 20px 14px;
-                }}
-                header {{
-                    margin-bottom: 28px;
-                }}
-                .grid {{
-                    grid-template-columns: 1fr;
-                    gap: 16px;
-                }}
-                .card, .composite-card {{
-                    padding: 16px;
-                }}
-                .score-display {{
-                    font-size: 2.8rem;
-                }}
-                .chart-container {{
-                    min-height: 250px;
-                }}
-                .history-chart-container {{
-                    height: 300px !important;
-                }}
-            }}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <header>
-                <h1>FRED 綜合對比分析</h1>
-                <p style="color: var(--text-muted);">最後更新: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
-                <nav class="top-nav" aria-label="頁面切換">
-                    <a href="{HTML_PATH}" class="nav-btn">← 返回主儀表板</a>
-                    <a href="{AI_HTML_PATH}" class="nav-btn">AI 專用精簡版</a>
-                </nav>
-            </header>
-            <main>
-    """
-
     def render_index_card(data, title, description):
-        if not data: return ""
+        if not data:
+            return ""
         score_val = data['score']
         if score_val > 0:
             s_class = "score-positive"
@@ -768,7 +567,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             s_class = "score-negative"
         else:
             s_class = "score-neutral"
-            
+
         safe_title = html.escape(title, quote=True)
         card_html = f"""
             <div class="composite-card">
@@ -779,7 +578,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 <div class="score-display {s_class}">
                     {score_val:+.2f}
                 </div>
-                
+
                 <details>
                     <summary style="cursor: pointer; color: var(--accent); margin-bottom: 10px;">展開詳細判定清單</summary>
                     <div class="table-wrapper" tabindex="0" role="region" aria-label="{safe_title} 詳細判定清單">
@@ -802,7 +601,7 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             decimals = row.get('decimals', 2)
             f_latest = row['format'].replace('{value}', f"{row['latest_val']:.{decimals}f}") if row['latest_val'] is not None else 'N/A'
             f_delta = f"{row['delta']:+.{decimals}f}"
-            
+
             # 兼容 Fast 指標與標準指標的基準顯示
             if 'compare_label' in row:
                 base_val = row['baseline_val']
@@ -810,12 +609,12 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             else:
                 base_val = row.get('prev_val')
                 label = "前次值"
-            
+
             f_base = row['format'].replace('{value}', f"{base_val:.{decimals}f}") if base_val is not None else 'N/A'
-            
+
             # 處理強度標籤
             intensity_str = f"({row['intensity'].split(' ')[0]}) " if row.get('intensity') and row['status'] in ['favorable', 'unfavorable'] else ""
-            
+
             if row['status'] == 'favorable':
                 st_text = f'🟢 {intensity_str}有利'; st_class = 'status-favorable'
             elif row['status'] == 'unfavorable':
@@ -824,12 +623,12 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
                 st_text = '⚪ 不計分'; st_class = 'status-neutral'
             else:
                 st_text = '➖ 無變化'; st_class = 'status-neutral'
-                
+
             if row['status'] == 'no_change' or row['sub_weight'] <= 0:
                 wt_text = "-"
             else:
                 wt_text = f"<b style='color:var(--accent)'>{row['abs_points']:+.2f} 分</b><br/><small style='color:var(--text-muted)'>(板塊佔 {row['sub_weight']*100:.0f}%)</small>"
-                
+
             card_html += f"""
                                 <tr>
                                     <td><b style="color:var(--accent)">{html.escape(str(row['category']), quote=True)}</b><br/><small style="color:var(--text-muted)">({int(row['cat_weight']*100)}%)</small></td>
@@ -851,10 +650,10 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
         return card_html
 
     # 先渲染快速指標，再渲染標準指標 (預設隱藏，因為還不準)
-    html_template += f"""
+    experimental_section = f"""
         <details style="margin-bottom: 20px; border: 1px dashed var(--border-color); border-radius: 12px; padding: 10px;">
             <summary style="cursor: pointer; color: var(--text-muted); text-align: center; font-weight: bold;">
-                ⚠️ 實驗性指標：快速經濟指標 & 經濟綜合指標 (目前數據不準確，點擊展開)
+                ⚠️ 實驗性指標：快速經濟指標 &amp; 經濟綜合指標 (目前數據不準確，點擊展開)
             </summary>
             <div style="margin-top: 20px;">
                 {render_index_card(fast_composite_data, "快速經濟指標 (Fast Index)", "目前評分：+10 (完全樂觀) ~ -10 (完全悲觀) <br/> 基於日報(三日均線)與週報指標之即時反饋")}
@@ -863,8 +662,9 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
         </details>
     """
 
+    history_sections = ""
     if history_data:
-        html_template += f"""
+        history_sections = """
             <div class="composite-card">
                 <h2 class="card-title">市場情緒歷史趨勢 (Market Sentiment History)</h2>
                 <div style="text-align: center; color: var(--text-muted); margin-bottom: 20px;">
@@ -885,459 +685,33 @@ def generate_combined_html(grouped_data, composite_data=None, fast_composite_dat
             </div>
         """
 
-    html_template += """
-            <div class="grid">
-    """
-    
+    group_cards = []
     for g_idx, g in enumerate(grouped_data):
         safe_group_name = html.escape(str(g['name']), quote=True)
         # 僅對首屏以下之卡片啟用 content-visibility: auto，避免延遲首屏渲染
         card_cls = "card card-deferred" if g_idx >= 2 else "card"
-        html_template += f"""
+        group_cards.append(f"""
                 <div class="{card_cls}">
                     <h2 class="card-title">{safe_group_name}</h2>
                     <div class="chart-container">
                         <canvas id="{g['chart_id']}" role="img" aria-label="{safe_group_name} 趨勢對比圖"></canvas>
                     </div>
                 </div>
-        """
-        
-    html_template += """
-            </div>
-            </main>
-        </div>
-        <script>
-            document.addEventListener('DOMContentLoaded', function() {
-                if (typeof Chart === 'undefined') return;
+        """)
 
-                // 共用工具：圖內浮動卡片 + 漲跌變色選取帶（全頁面圖表共用，免外部 DOM）
-                const rangeControllers = [];
-                const fmtSign = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
-                const shortLabel = (s) => {
-                    const raw = String(s || '');
-                    if (raw.includes('S&P 500')) return 'S&P 500';
-                    return raw.replace(/\\s*\\([^)]*\\)\\s*/g, '').trim() || raw;
-                };
-                const getValidBounds = (arr, lo, hi) => {
-                    let a = -1, b = -1;
-                    for (let i = lo; i <= hi; i++) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { a = i; break; }
-                    for (let i = hi; i >= lo; i--) if (arr[i] != null && Number.isFinite(Number(arr[i]))) { b = i; break; }
-                    return (a !== -1 && b !== -1) ? { a, b, v0: Number(arr[a]), v1: Number(arr[b]) } : null;
-                };
-                const calcDays = (d1, d2) => {
-                    const p1 = String(d1 || '').split('-').map(Number);
-                    const p2 = String(d2 || '').split('-').map(Number);
-                    if (p1.length !== 3 || p2.length !== 3) return null;
-                    const t1 = Date.UTC(p1[0], p1[1] - 1, p1[2]), t2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
-                    return (Number.isFinite(t1) && Number.isFinite(t2)) ? Math.max(0, Math.round((t2 - t1) / 86400000)) : null;
-                };
+    html_output = _render_template('combined.html', {
+        'LAST_UPDATED': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'HTML_PATH': HTML_PATH,
+        'AI_HTML_PATH': AI_HTML_PATH,
+        'EXPERIMENTAL_SECTION': experimental_section,
+        'HISTORY_SECTIONS': history_sections,
+        'GROUP_CARDS': ''.join(group_cards),
+        'HISTORY_DATA_JSON': _safe_json_for_script(history_data, allow_nan=False),
+        'GROUPED_DATA_JSON': _safe_json_for_script(grouped_data, allow_nan=False),
+    })
 
-                function createRangeMeasure(canvasEl, rawDatasets) {
-                    const cardEl = document.createElement('div');
-                    cardEl.className = 'range-float-card';
-                    if (canvasEl.parentNode) canvasEl.parentNode.appendChild(cardEl);
-
-                    const st = { chart: null, down: false, drag: false, active: false, downX: 0, p0: 0, i0: 0, i1: 0 };
-                    const clear = () => {
-                        st.down = st.drag = st.active = false;
-                        cardEl.style.display = 'none';
-                        if (st.chart) st.chart.draw();
-                    };
-                    const getIdx = (clientX) => {
-                        const c = st.chart, a = c && c.chartArea, x = c && c.scales && c.scales.x;
-                        if (!a || !x) return null;
-                        const relX = clientX - canvasEl.getBoundingClientRect().left;
-                        const idx = Math.round(Number(x.getValueForPixel(Math.max(a.left, Math.min(a.right, relX)))));
-                        return Number.isFinite(idx) ? Math.max(0, Math.min(c.data.labels.length - 1, idx)) : null;
-                    };
-                    const inArea = (clientX, clientY) => {
-                        const a = st.chart && st.chart.chartArea;
-                        if (!a) return false;
-                        const r = canvasEl.getBoundingClientRect();
-                        const x = clientX - r.left, y = clientY - r.top;
-                        return x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
-                    };
-
-                    const plugin = {
-                        id: 'rangeMeasureFloat',
-                        afterDatasetsDraw: (chart) => {
-                            if (!st.active) { cardEl.style.display = 'none'; return; }
-                            const xScale = chart.scales.x, area = chart.chartArea;
-                            const lo = Math.min(st.i0, st.i1), hi = Math.max(st.i0, st.i1);
-                            const x1 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(lo)));
-                            const x2 = Math.max(area.left, Math.min(area.right, xScale.getPixelForValue(hi)));
-
-                            // 蒐集可見曲線統計，並以 S&P 500（或第一條可見線）決定漲跌主題色
-                            const rows = [];
-                            let primaryDiff = 0, primaryFound = false;
-                            chart.data.datasets.forEach((ds, idx) => {
-                                if (!chart.isDatasetVisible(idx)) return;
-                                const raw = (rawDatasets && rawDatasets[idx]) || ds;
-                                const bnd = getValidBounds(ds.data, lo, hi);
-                                if (!bnd) return;
-                                const diff = bnd.v1 - bnd.v0;
-                                const isSP = /S&P\\s*500/i.test(String(raw.label || ''));
-                                if (isSP || !primaryFound) { primaryDiff = diff; primaryFound = true; }
-
-                                const dec = Number.isInteger(raw.decimals) ? raw.decimals : 2;
-                                const fmtVal = (v) => raw.format ? raw.format.replace('{value}', v.toFixed(dec)) : (v.toFixed(dec) + (raw.unit || ''));
-                                const isRate = raw.unit === '%' || (typeof raw.format === 'string' && raw.format.includes('%'));
-                                const isPct = !isRate && (Boolean(raw.format) || /S&P\\s*500|VIX/i.test(String(raw.label || '')));
-
-                                let deltaStr = fmtSign(diff, dec);
-                                if (isRate) deltaStr = fmtSign(diff, dec) + '% / ' + (diff > 0 ? '+' : '') + Math.round(diff * 100) + ' bps';
-                                else if (isPct && Math.abs(bnd.v0) > 1e-9) deltaStr = fmtSign((diff / Math.abs(bnd.v0)) * 100, 2) + '%';
-
-                                rows.push({
-                                    name: shortLabel(raw.label),
-                                    deltaStr,
-                                    rangeStr: fmtVal(bnd.v0) + ' → ' + fmtVal(bnd.v1),
-                                    color: diff > 1e-9 ? '#3fb950' : (diff < -1e-9 ? '#f85149' : '#c9d1d9')
-                                });
-                            });
-
-                            const theme = primaryDiff > 1e-9
-                                ? { stroke: '#3fb950', fill: 'rgba(63, 185, 80, 0.14)' }
-                                : (primaryDiff < -1e-9
-                                    ? { stroke: '#f85149', fill: 'rgba(248, 81, 73, 0.14)' }
-                                    : { stroke: '#58a6ff', fill: 'rgba(88, 166, 255, 0.14)' });
-
-                            // 繪製漲跌變色選取帶與起訖虛線
-                            const ctx = chart.ctx;
-                            ctx.save();
-                            ctx.fillStyle = theme.fill;
-                            ctx.fillRect(Math.min(x1, x2), area.top, Math.max(1, Math.abs(x2 - x1)), area.bottom - area.top);
-                            ctx.strokeStyle = theme.stroke;
-                            ctx.lineWidth = 1.5;
-                            ctx.setLineDash([4, 4]);
-                            [x1, x2].forEach(px => { ctx.beginPath(); ctx.moveTo(px, area.top); ctx.lineTo(px, area.bottom); ctx.stroke(); });
-                            ctx.restore();
-
-                            // 更新圖內浮動卡片內容與定位
-                            const d1 = chart.data.labels[lo] || '', d2 = chart.data.labels[hi] || '';
-                            const days = calcDays(d1, d2);
-                            const dur = days === null ? '' : (days >= 14 ? '（' + Math.round(days / 7) + ' 週 · ' + days + ' 天）' : '（' + days + ' 天）');
-                            cardEl.textContent = '';
-                            cardEl.style.borderColor = theme.stroke;
-
-                            const titleEl = document.createElement('div');
-                            titleEl.className = 'rf-title';
-                            titleEl.textContent = d1 + ' → ' + d2 + dur;
-                            cardEl.appendChild(titleEl);
-
-                            rows.forEach(r => {
-                                const rowEl = document.createElement('div');
-                                rowEl.className = 'rf-row';
-                                rowEl.style.color = r.color;
-                                rowEl.textContent = r.name + ': ' + r.deltaStr + '（' + r.rangeStr + '）';
-                                cardEl.appendChild(rowEl);
-                            });
-
-                            cardEl.style.display = 'block';
-                            const cardW = cardEl.offsetWidth || 220;
-                            const leftPx = Math.max(area.left + 6, Math.min(area.right - cardW - 6, (x1 + x2) / 2 - cardW / 2));
-                            cardEl.style.left = leftPx + 'px';
-                            cardEl.style.top = (area.top + 8) + 'px';
-                        }
-                    };
-
-                    const bind = (chart) => {
-                        st.chart = chart;
-                        canvasEl.addEventListener('pointerdown', (e) => {
-                            if ((e.pointerType === 'mouse' && e.button !== 0) || !inArea(e.clientX, e.clientY)) return;
-                            const idx = getIdx(e.clientX);
-                            if (idx === null) return;
-                            st.down = true; st.drag = false; st.downX = e.clientX; st.p0 = idx;
-                            try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
-                        });
-                        canvasEl.addEventListener('pointermove', (e) => {
-                            if (!st.down) return;
-                            if (!st.drag && Math.abs(e.clientX - st.downX) > 4) { st.drag = true; st.active = true; st.i0 = st.p0; }
-                            if (!st.drag) return;
-                            const idx = getIdx(e.clientX);
-                            if (idx !== null) { st.i1 = idx; chart.draw(); }
-                        });
-                        const end = (e) => {
-                            if (!st.down) return;
-                            const wasDrag = st.drag;
-                            st.down = st.drag = false;
-                            try { canvasEl.releasePointerCapture(e.pointerId); } catch (_) {}
-                            if ((!wasDrag && st.active && inArea(e.clientX, e.clientY)) || (wasDrag && st.i0 === st.i1)) clear();
-                        };
-                        canvasEl.addEventListener('pointerup', end);
-                        canvasEl.addEventListener('pointercancel', end);
-                    };
-
-                    const ctrl = { plugin, bind, clear };
-                    rangeControllers.push(ctrl);
-                    return ctrl;
-                }
-                document.addEventListener('keydown', (e) => { if (e.key === 'Escape') rangeControllers.forEach(c => c.clear()); });
-
-                // 1. 渲染兩張歷史趨勢圖（市場情緒 / 宏觀與快速經濟情緒）
-                (function() {
-                    const historyData = """ + _safe_json_for_script(history_data, allow_nan=False) + """;
-                    if (!historyData) return;
-
-                    const formatDatasets = (datasets) => (datasets || []).map(ds => {
-                        const newDs = Object.assign({}, ds);
-                        newDs.borderWidth = 2;
-                        newDs.pointRadius = 0;
-                        newDs.pointHoverRadius = 5;
-                        newDs.tension = 0.2;
-                        // 若設定高低門檻（> 75 亮紅加粗警示、< 25 亮綠加粗低檔機會），動態切換區段樣式
-                        if (typeof newDs.alertThreshold === 'number' || typeof newDs.lowThreshold === 'number') {
-                            const highTh = newDs.alertThreshold;
-                            const lowTh = newDs.lowThreshold;
-                            newDs.segment = {
-                                borderColor: ctx => {
-                                    const y0 = ctx.p0.parsed.y;
-                                    const y1 = ctx.p1.parsed.y;
-                                    if (typeof highTh === 'number' && (y0 > highTh || y1 > highTh)) return '#ff3b30';
-                                    if (typeof lowTh === 'number' && (y0 < lowTh || y1 < lowTh)) return '#3fb950';
-                                    return newDs.borderColor;
-                                },
-                                borderWidth: ctx => {
-                                    const y0 = ctx.p0.parsed.y;
-                                    const y1 = ctx.p1.parsed.y;
-                                    if (typeof highTh === 'number' && (y0 > highTh || y1 > highTh)) return 4;
-                                    if (typeof lowTh === 'number' && (y0 < lowTh || y1 < lowTh)) return 4;
-                                    return 2;
-                                }
-                            };
-                        }
-                        return newDs;
-                    });
-
-                    // 圖表 1：市場情緒（S&P 500 + 貪婪指數 + VIX 指標）
-                    const y2ThresholdLines = {
-                        id: 'y2ThresholdLines',
-                        afterDatasetsDraw: function(chart) {
-                            const y2 = chart.scales && chart.scales.y2;
-                            const area = chart.chartArea;
-                            if (!y2 || !area) return;
-                            const ctx = chart.ctx;
-                            ctx.save();
-                            ctx.lineWidth = 1.5;
-                            ctx.setLineDash([6, 4]);
-                            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-                            ctx.textAlign = 'right';
-                            ctx.textBaseline = 'bottom';
-                            const lines = [
-                                { val: 75, stroke: 'rgba(248, 81, 73, 0.75)', fill: 'rgba(248, 81, 73, 0.9)' },
-                                { val: 25, stroke: 'rgba(63, 185, 80, 0.75)', fill: 'rgba(63, 185, 80, 0.9)' }
-                            ];
-                            lines.forEach(line => {
-                                const yPos = y2.getPixelForValue(line.val);
-                                if (yPos >= area.top && yPos <= area.bottom) {
-                                    ctx.strokeStyle = line.stroke;
-                                    ctx.fillStyle = line.fill;
-                                    ctx.beginPath();
-                                    ctx.moveTo(area.left, yPos);
-                                    ctx.lineTo(area.right, yPos);
-                                    ctx.stroke();
-                                    ctx.fillText(String(line.val), area.right - 4, yPos - 3);
-                                }
-                            });
-                            ctx.restore();
-                        }
-                    };
-
-                    const marketCtx = document.getElementById('market_sentiment_chart');
-                    if (marketCtx && Array.isArray(historyData.market_datasets)) {
-                        const marketRange = createRangeMeasure(marketCtx, historyData.market_datasets);
-                        const marketChart = new Chart(marketCtx, {
-                            type: 'line',
-                            plugins: [y2ThresholdLines, marketRange.plugin],
-                            data: {
-                                labels: historyData.labels,
-                                datasets: formatDatasets(historyData.market_datasets)
-                            },
-                            options: {
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                interaction: { mode: 'index', intersect: false },
-                                plugins: {
-                                    legend: { labels: { color: '#c9d1d9' } },
-                                    tooltip: {
-                                        backgroundColor: 'rgba(22, 27, 34, 0.9)',
-                                        bodyColor: '#c9d1d9',
-                                        callbacks: {
-                                            label: function(context) {
-                                                const ds = historyData.market_datasets[context.datasetIndex];
-                                                const val = context.parsed.y;
-                                                if (val === null || Number.isNaN(val)) return ds.label + ': N/A';
-                                                const unit = ds.unit || '';
-                                                return ds.label + ': ' + val.toFixed(2) + unit;
-                                            }
-                                        }
-                                    }
-                                },
-                                scales: {
-                                    x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
-                                    y: {
-                                        type: 'linear', position: 'left',
-                                        title: { display: true, text: 'S&P 500 Index', color: '#d29922' },
-                                        ticks: { color: '#d29922' },
-                                        grid: { color: '#30363d' }
-                                    },
-                                    y2: {
-                                        type: 'linear', position: 'right',
-                                        display: true,
-                                        title: { display: true, text: '貪婪指數', color: '#f778ba' },
-                                        ticks: { color: '#f778ba' },
-                                        grid: { display: false },
-                                        suggestedMin: 0, suggestedMax: 100
-                                    },
-                                    y3: {
-                                        type: 'linear', position: 'right',
-                                        title: { display: true, text: 'VIX 指標', color: '#a371f7' },
-                                        ticks: { color: '#a371f7' },
-                                        grid: { display: false }
-                                    }
-                                }
-                            }
-                        });
-                        marketRange.bind(marketChart);
-                    }
-
-                    // 圖表 2：經濟情緒歷史趨勢（Macro Index + Fast Index + S&P 500 + VIX）
-                    const macroCtx = document.getElementById('macro_sentiment_chart');
-                    if (macroCtx && Array.isArray(historyData.macro_datasets)) {
-                        const macroRange = createRangeMeasure(macroCtx, historyData.macro_datasets);
-                        const macroChart = new Chart(macroCtx, {
-                            type: 'line',
-                            plugins: [macroRange.plugin],
-                            data: {
-                                labels: historyData.labels,
-                                datasets: formatDatasets(historyData.macro_datasets)
-                            },
-                            options: {
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                interaction: { mode: 'index', intersect: false },
-                                plugins: {
-                                    legend: { labels: { color: '#c9d1d9' } },
-                                    tooltip: {
-                                        backgroundColor: 'rgba(22, 27, 34, 0.9)',
-                                        bodyColor: '#c9d1d9'
-                                    }
-                                },
-                                scales: {
-                                    x: { ticks: { color: '#8b949e', maxRotation: 45, minRotation: 45 }, grid: { display: false } },
-                                    y: {
-                                        type: 'linear', position: 'left',
-                                        title: { display: true, text: '情緒指標分數', color: '#8b949e' },
-                                        ticks: { color: '#8b949e' },
-                                        grid: { color: '#30363d' },
-                                        min: -10, max: 10
-                                    },
-                                    y2: {
-                                        type: 'linear', position: 'right',
-                                        title: { display: true, text: 'S&P 500 Index', color: '#d29922' },
-                                        ticks: { color: '#d29922' },
-                                        grid: { display: false }
-                                    },
-                                    y3: {
-                                        type: 'linear', position: 'right',
-                                        title: { display: true, text: 'VIX 指標', color: '#a371f7' },
-                                        ticks: { color: '#a371f7' },
-                                        grid: { display: false }
-                                    }
-                                }
-                            }
-                        });
-                        macroRange.bind(macroChart);
-                    }
-                })();
-
-                // 2. 延遲渲染各版塊詳細圖表（進入視口附近才初始化，降低首屏阻塞）
-                (function() {
-                    const config = """ + _safe_json_for_script(grouped_data, allow_nan=False) + """;
-                    if (!config || !Array.isArray(config)) return;
-
-                    const configById = new Map();
-                    config.forEach(group => configById.set(group.chart_id, group));
-
-                    function renderGroupChart(group) {
-                        const ctx = document.getElementById(group.chart_id);
-                        if (!ctx || ctx.dataset.rendered) return;
-                        ctx.dataset.rendered = '1';
-
-                        const groupRange = createRangeMeasure(ctx, group.datasets);
-                        const groupChart = new Chart(ctx, {
-                            type: 'line',
-                            plugins: [groupRange.plugin],
-                            data: {
-                                labels: group.labels,
-                                datasets: group.datasets.map(ds => ({
-                                    label: ds.label,
-                                    data: ds.data,
-                                    borderColor: ds.borderColor,
-                                    backgroundColor: 'transparent',
-                                    borderWidth: group.labels.length > 50 ? 2 : 3,
-                                    pointRadius: group.labels.length > 50 ? 0 : 2,
-                                    pointHoverRadius: 4,
-                                    tension: 0.3,
-                                    spanGaps: true
-                                }))
-                            },
-                            options: {
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                interaction: { mode: 'index', intersect: false },
-                                plugins: {
-                                    legend: { labels: { color: '#c9d1d9' } },
-                                    tooltip: {
-                                        backgroundColor: 'rgba(22, 27, 34, 0.9)',
-                                        bodyColor: '#c9d1d9',
-                                        callbacks: {
-                                            label: function(context) {
-                                                const ds = group.datasets[context.datasetIndex];
-                                                const val = context.parsed.y;
-                                                if (val === null) return ds.label + ': N/A';
-                                                return ds.label + ': ' + ds.format.replace('{value}', val.toFixed(ds.decimals));
-                                            }
-                                        }
-                                    }
-                                },
-                                scales: {
-                                    x: { ticks: { color: '#8b949e' }, grid: { display: false } },
-                                    y: { ticks: { color: '#8b949e' }, grid: { color: '#30363d' } }
-                                }
-                            }
-                        });
-                        groupRange.bind(groupChart);
-                    }
-
-                    if ('IntersectionObserver' in window) {
-                        const observer = new IntersectionObserver(entries => {
-                            entries.forEach(entry => {
-                                if (!entry.isIntersecting) return;
-                                const group = configById.get(entry.target.id);
-                                if (group) {
-                                    renderGroupChart(group);
-                                    observer.unobserve(entry.target);
-                                }
-                            });
-                        }, { rootMargin: '200px 0px' });
-
-                        config.forEach(group => {
-                            const el = document.getElementById(group.chart_id);
-                            if (el) observer.observe(el);
-                        });
-                    } else {
-                        config.forEach(renderGroupChart);
-                    }
-                })();
-            });
-        </script>
-    </body>
-    </html>
-    """
-    
     with open(OUTPUT_PATH, 'w', encoding='utf-8') as f:
-        f.write(html_template)
+        f.write(html_output)
     print(f"Combined analysis board generated at {OUTPUT_PATH}")
 
 if __name__ == "__main__":
